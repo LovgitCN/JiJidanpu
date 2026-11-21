@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 打包产物
+build/
+dist/
+
+# 用户数据（登录凭证/订单/设置，绝不入库）
+/*.json
+exports/
+images/
+order_img/
+backup/
+_tmp_src/
+
+# IDE
+.idea/
+.trae/

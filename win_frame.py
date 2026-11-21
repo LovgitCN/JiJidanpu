@@ -1,0 +1,264 @@
+"""现代化 Windows 窗口边框（DWM）。
+
+两种窗口样式（写在 ``ui_settings.json`` 的 ``window_style`` 里）：
+
+* ``frameless``：去掉系统标题栏，由界面内自绘标题栏（拖拽 / 最小化 / 最大化 / 关闭），
+  边框由 DWM 绘制成「深色 + 圆角 + 1px 细描边」，同时给窗口补上可缩放的边框样式，
+  这样无边框窗口依然能用鼠标从四边/四角拖动改变大小。
+* ``native``：保留系统标题栏，但把标题栏、边框、文字都改成深色 + 圆角，去掉老式白边。
+
+``install()`` 会被当作 pywebview 的 ``start`` 回调，在**窗口子进程**里执行
+（NiceGUI 原生模式会为窗口单独开一个进程，主进程拿不到 HWND）。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import sys
+import traceback
+from ctypes import wintypes
+from pathlib import Path
+
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+SETTINGS_FILE = BASE_DIR / 'ui_settings.json'
+LOG_FILE = BASE_DIR / 'window_frame.log'
+
+IS_WINDOWS = sys.platform == 'win32'
+
+# ---- win32 常量 ----------------------------------------------------------- #
+GWL_STYLE = -16
+WS_THICKFRAME = 0x0004_0000
+WS_MINIMIZEBOX = 0x0002_0000
+WS_MAXIMIZEBOX = 0x0001_0000
+
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+
+SW_RESTORE = 9
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+
+DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWA_BORDER_COLOR = 34
+DWMWA_CAPTION_COLOR = 35
+DWMWA_TEXT_COLOR = 36
+DWMWA_SYSTEMBACKDROP_TYPE = 38
+
+DWMWCP_DONOTROUND = 1
+DWMWCP_ROUND = 2
+DWMWCP_ROUNDSMALL = 3
+
+DWMSBT_AUTO = 0
+DWMSBT_NONE = 1
+DWMSBT_MAINWINDOW = 2  # Mica
+
+# 0xRRGGBB 用到的配色
+COLOR_BORDER = '#1d2635'
+COLOR_CAPTION = '#0d1016'
+COLOR_TEXT = '#e7ecf5'
+
+
+def _log(message: str) -> None:
+    try:
+        with open(LOG_FILE, 'a', encoding='utf-8') as f:
+            f.write(f'{message}\n')
+    except OSError:
+        pass
+
+
+def _read_settings() -> dict:
+    try:
+        with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _colorref(hex_color: str) -> int:
+    """``#RRGGBB`` -> Windows COLORREF（0x00BBGGRR）。"""
+    value = hex_color.lstrip('#')
+    if len(value) != 6:
+        return 0
+    r, g, b = int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def _hwnd_of(window) -> int:
+    native = getattr(window, 'native', None)
+    handle = getattr(native, 'Handle', None)
+    if handle is None:
+        return 0
+    try:
+        return int(handle.ToInt32())
+    except Exception:  # noqa: BLE001 - pythonnet 对象差异较大
+        try:
+            return int(handle)
+        except Exception:  # noqa: BLE001
+            return 0
+
+
+def _dwm_set(hwnd: int, attribute: int, value: int) -> bool:
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        data = ctypes.c_int(value)
+        result = dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), wintypes.DWORD(attribute),
+            ctypes.byref(data), ctypes.sizeof(data),
+        )
+        return result == 0
+    except Exception:  # noqa: BLE001
+        _log(f'dwm attr {attribute} failed: {traceback.format_exc()}')
+        return False
+
+
+def _get_style(hwnd: int) -> int:
+    user32 = ctypes.windll.user32
+    getter = getattr(user32, 'GetWindowLongPtrW', None) or user32.GetWindowLongW
+    getter.argtypes = [wintypes.HWND, ctypes.c_int]
+    getter.restype = ctypes.c_ssize_t
+    return int(getter(wintypes.HWND(hwnd), GWL_STYLE))
+
+
+def _set_style(hwnd: int, style: int) -> None:
+    user32 = ctypes.windll.user32
+    setter = getattr(user32, 'SetWindowLongPtrW', None) or user32.SetWindowLongW
+    setter.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    setter.restype = ctypes.c_ssize_t
+    setter(wintypes.HWND(hwnd), GWL_STYLE, style)
+    user32.SetWindowPos(
+        wintypes.HWND(hwnd), None, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+    )
+
+
+def _enable_resize(hwnd: int) -> None:
+    """给无边框窗口补上「可缩放边框」，让四边四角可以拖拽改变大小。"""
+    try:
+        style = _get_style(hwnd)
+        wanted = style | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        if wanted != style:
+            _set_style(hwnd, wanted)
+    except Exception:  # noqa: BLE001
+        _log(f'enable_resize failed: {traceback.format_exc()}')
+
+
+def _apply(hwnd: int, frameless: bool) -> None:
+    if not hwnd:
+        return
+    # 深色模式：标题栏、菜单、边框都跟随深色
+    _dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1)
+    # Win11 圆角（无边框窗口也给一点圆角，看起来更现代）
+    _dwm_set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)
+    # 1px 描边：深色底 + 近黑背景时用来勾出窗口轮廓
+    _dwm_set(hwnd, DWMWA_BORDER_COLOR, _colorref(COLOR_BORDER))
+    if frameless:
+        # 无边框时也让 DWM 画一圈柔和阴影；同时补上缩放边框
+        _dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE)
+        _enable_resize(hwnd)
+        # 边框透明：DWMWA_COLOR_NONE (0xFFFFFFFE) 完全去掉 1px 描边，
+        # 圆角和阴影仍由 DWM 绘制。c_int(-2) 与 DWORD 0xFFFFFFFE 位模式相同。
+        _dwm_set(hwnd, DWMWA_BORDER_COLOR, -2)
+    else:
+        _dwm_set(hwnd, DWMWA_CAPTION_COLOR, _colorref(COLOR_CAPTION))
+        _dwm_set(hwnd, DWMWA_TEXT_COLOR, _colorref(COLOR_TEXT))
+        _dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW)
+
+
+def _patch_window(window, frameless: bool) -> None:
+    hwnd = _hwnd_of(window)
+    if hwnd:
+        _apply(hwnd, frameless)
+
+
+def _bring_to_front(hwnd: int) -> None:
+    """启动时把窗口弹到所有窗口最前并聚焦。
+
+    Windows 前台锁会阻止新进程自动聚焦，窗口可能开在别的窗口后面；
+    先短暂置顶再取消置顶绕过视觉层级限制，再用 AttachThreadInput
+    借用前台线程的权限落焦点（双击启动本身就有前台权限，此处是保底）。
+    """
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(wintypes.HWND(hwnd), SW_RESTORE)
+        user32.SetWindowPos(wintypes.HWND(hwnd), HWND_TOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        user32.SetWindowPos(wintypes.HWND(hwnd), HWND_NOTOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+        attached = bool(fg_tid) and fg_tid != cur_tid
+        if attached:
+            user32.AttachThreadInput(cur_tid, fg_tid, True)
+        user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        if attached:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+    except Exception:  # noqa: BLE001
+        _log(f'bring_to_front failed: {traceback.format_exc()}')
+
+
+def install() -> None:
+    """pywebview ``start`` 回调：窗口每次显示 / 最大化 / 还原后重新应用样式。"""
+    if not IS_WINDOWS:
+        return
+
+    # 静默 WinForms GUI 线程的未处理异常：托盘退出时 pywebview 的 on_close
+    # 可能因 destroy/shutdown 双路径重复执行 `del BrowserView.instances['master']`
+    # 抛出 KeyError('master')，WinForms 默认会弹「未经处理的异常」系统对话框。
+    # 订阅 ThreadException 后改走空处理器，不再弹窗（此时进程本就在退出流程中）。
+    try:
+        import System.Windows.Forms as WinForms  # noqa: PLC0415
+
+        def _quiet_thread_exception(_sender, _e) -> None:
+            pass
+
+        WinForms.Application.ThreadException += _quiet_thread_exception
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        import webview  # noqa: PLC0415 - 只有窗口子进程才需要
+    except Exception:  # noqa: BLE001
+        _log(f'import webview failed: {traceback.format_exc()}')
+        return
+
+    settings = _read_settings()
+    frameless = str(settings.get('window_style', 'frameless')) != 'native'
+    _log(f'install frameless={frameless}')
+
+    popped = {'done': False}
+
+    def pop_once(*_args) -> None:
+        """只在首次显示时把窗口弹到前台，后续显示（最小化还原等）不抢焦点。"""
+        if popped['done']:
+            return
+        popped['done'] = True
+        for window in list(getattr(webview, 'windows', [])):
+            hwnd = _hwnd_of(window)
+            if hwnd:
+                _bring_to_front(hwnd)
+
+    def reapply(*_args) -> None:
+        for window in list(getattr(webview, 'windows', [])):
+            try:
+                _patch_window(window, frameless)
+            except Exception:  # noqa: BLE001
+                _log(f'patch failed: {traceback.format_exc()}')
+
+    for window in list(getattr(webview, 'windows', [])):
+        for event_name in ('shown', 'loaded', 'maximized', 'restored'):
+            event = getattr(window.events, event_name, None)
+            if event is not None:
+                event += reapply
+        # 窗口首次显示时弹到最前
+        shown_event = getattr(window.events, 'shown', None)
+        if shown_event is not None:
+            shown_event += pop_once
+    pop_once()  # 兜底：若订阅前窗口已显示，立即补一次
