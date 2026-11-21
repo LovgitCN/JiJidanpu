@@ -223,6 +223,27 @@ def install() -> None:
     except Exception:  # noqa: BLE001
         pass
 
+    # 从源头消除关闭异常：托盘退出 / 自绘标题栏关闭 / 系统关闭（Alt+F4、WM_CLOSE）
+    # 撞在一起时，pywebview 的 on_close 会执行两次，第二次
+    # `del BrowserView.instances[self.uid]` 抛 KeyError('master')，
+    # .NET 消息循环随即弹出「Microsoft .NET Framework」异常对话框（进程正要退出，
+    # 对话框内容来不及绘制就一闪而过）。把实例字典换成容忍重复删除的子类后，
+    # 异常根本不会发生，对话框自然消失（ThreadException 静默在该时序下不可靠）。
+    try:
+        from webview.platforms import winforms as _wf  # noqa: PLC0415
+
+        class _InstanceDict(dict):
+            def __delitem__(self, key):
+                try:
+                    super().__delitem__(key)
+                except KeyError:
+                    pass
+
+        if not isinstance(_wf.BrowserView.instances, _InstanceDict):
+            _wf.BrowserView.instances = _InstanceDict(_wf.BrowserView.instances)
+    except Exception:  # noqa: BLE001
+        _log(f'instances dict patch failed: {traceback.format_exc()}')
+
     try:
         import webview  # noqa: PLC0415 - 只有窗口子进程才需要
     except Exception:  # noqa: BLE001
