@@ -18,3 +18,4 @@ _tmp_src/
 # IDE
 .idea/
 .trae/
+*.log
