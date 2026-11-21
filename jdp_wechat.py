@@ -63,10 +63,16 @@ def _entry_age_days(entry: dict) -> float | None:
     return None
 
 
+def _read_log() -> list[dict]:
+    """直接读取日志文件（不做任何清理，供 prune / load 共用，避免互相递归）"""
+    from jdp_common import as_list, read_json  # noqa: PLC0415 - 局部导入避免环
+    return as_list(read_json(WX_LOG_FILE))
+
+
 def prune_watch_log() -> None:
     """清理过期监听日志：只保留最近 LOG_KEEP_DAYS 天（条数上限照旧生效）"""
     try:
-        entries = load_watch_log()
+        entries = _read_log()
         if not entries:
             return
         kept = [e for e in entries
@@ -83,16 +89,14 @@ def prune_watch_log() -> None:
 def load_watch_log() -> list[dict]:
     """读取监听日志（首页卡片 / 「我的」页共用），顺带做一次过期清理"""
     prune_watch_log()
-    from jdp_common import as_list, read_json  # noqa: PLC0415 - 局部导入避免环
-    entries = read_json(WX_LOG_FILE)
-    return as_list(entries)
+    return _read_log()
 
 
 def _append_log(group: str, text: str) -> None:
     """命中订单卡片时追加监听日志：时间 + 群名 + 消息原文（最新在前）"""
     try:
         prune_watch_log()
-        entries = load_watch_log()
+        entries = _read_log()
         entries.insert(0, {
             'time': time.strftime('%m-%d %H:%M:%S'),
             'ts': time.time(),  # 精确时间戳，供定时清理判断过期
