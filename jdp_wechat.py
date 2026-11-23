@@ -247,19 +247,20 @@ def _find_weixin_window(title_kw: str) -> tuple[int, str, int]:
 
 
 def _crop_message_area(img):
-    """只保留消息流区域：裁掉左侧列表/边栏、顶部标题+公告横幅、底部输入框。
+    """只保留消息流区域：裁掉顶部标题+公告横幅、底部输入框；左侧不裁。
 
-    选错窗口（如微信主窗口）时，左栏是会话列表——那里全是其他聊天的
-    消息预览，裁掉后才不会识别进来；顺带缩小 OCR 面积省 CPU。
+    选错窗口（如微信主窗口）的问题由「精确匹配窗口标题」解决；
+    左侧不再裁剪——独立聊天窗口的消息气泡从约 12% 宽度处就开始，
+    裁左会把短消息（如「第二赛拉奖励拿薄 15」）拦腰切碎，OCR 残文
+    匹配不上关键字/价格导致漏单。
     窗口太小就不裁，交给行级过滤兜底。
     """
     w, h = img.size
-    x0 = int(w * 0.26) if w >= 520 else 0
     y0 = int(h * 0.14)
     y1 = int(h * 0.90)
-    if w - x0 < 220 or y1 - y0 < 120:
+    if w < 220 or y1 - y0 < 120:
         return img
-    return img.crop((x0, y0, w, y1))
+    return img.crop((0, y0, w, y1))
 
 
 def _capture_window(hwnd: int):
