@@ -361,6 +361,18 @@ def show_order_images(order_id: str) -> None:
 
             with ui.row().classes('w-full items-center justify-between'):
                 ui.label(f'订单图片 · {view_id or "未选择"}').classes('card-title')
+                # 订单内容摘要：从 order.json 按单号取项目内容，悬停看全文
+                if order_id:
+                    try:
+                        _it = next((o for o in as_list(read_json(ORDER_FILE))
+                                    if str(o.get('orderId')) == order_id), None)
+                    except Exception:
+                        _it = None
+                    _proj = str((_it or {}).get('project')
+                                or (_it or {}).get('gameName') or '').strip()
+                    if _proj:
+                        ui.label(short(_proj, 24)).classes('muted text-xs') \
+                            .tooltip(_proj)
                 with ui.row().classes('items-center gap-1'):
                     if order_id:
                         def _confirm_submit(oid: str) -> None:
@@ -451,8 +463,11 @@ def show_order_images(order_id: str) -> None:
   }}
   const target = function() {{
     if (!window.__jdpDropOid) return null;
-    const el = document.querySelector('.jdp-drop-target');
-    return (el && el.offsetParent !== null) ? el : null;
+    const els = document.querySelectorAll('.jdp-drop-target');
+    for (const el of els) {{
+      if (el && el.offsetParent !== null) return el;
+    }}
+    return null;
   }};
   const isImg = function(f) {{
     if (f.type && f.type.indexOf('image/') === 0) return true;
@@ -580,7 +595,7 @@ def show_order_images(order_id: str) -> None:
                                                 .props('flat round size=sm color=white') \
                                                 .style('position:absolute;top:2px;right:2px;background:rgba(0,0,0,.55)')
                                             ui.label(show_name).classes('img-name')
-                        with ui.tab_panel(tab_up).classes('q-pa-none'):
+                        with ui.tab_panel(tab_up).classes('q-pa-none jdp-drop-target'):
                             if not entries:
                                 ui.label('网站上没有该订单的图片').classes('muted')
                             else:
