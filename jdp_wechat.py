@@ -29,7 +29,9 @@ from jdp_notify import notify_windows
 
 # 轮询间隔（秒）：截图本身只要十几毫秒；OCR 前先比对截图是否变化，
 # 没变化直接跳过 OCR，因此短间隔的常态 CPU 开销也很低
-INTERVAL = 1.0
+INTERVAL = 1.2        # 常规轮询间隔（秒）：有变化时保持较快响应
+SLOW_INTERVAL = 3.0   # 空闲轮询间隔（秒）：连续多轮画面无变化时自动降速省 CPU
+IDLE_TICKS = 15       # 连续无变化达到该轮数后进入空闲慢速（约 18 秒）
 # 已见消息行缓存上限：超过就整体重置（重置当轮不提醒，重新建立基线）
 SEEN_LIMIT = 800
 
@@ -316,7 +318,22 @@ def _ocr_lines(img) -> list[tuple[str, float, float]]:
     import numpy as np  # noqa: PLC0415 - 懒加载
 
     if _OCR['engine'] is None:
-        from rapidocr_onnxruntime import RapidOCR  # noqa: PLC0415 - 懒加载
+        from rapidocr_onnxruntime import RapidOCR  # noqa: PLC0415
+        from rapidocr_onnxruntime import utils as _rutils  # noqa: PLC0415
+        # onnxruntime 默认用满所有 CPU 核心（det/cls/rec 三个会话各自开全核线程池），
+        # 每次 OCR 都会把占用瞬间顶满。这里在会话创建前包一层，把推理线程
+        # 限制到 2 个（互操作 1 个）——识别结果完全一致，只是稍慢一点点。
+        _real_session = _rutils.InferenceSession
+        _real_opts = _rutils.SessionOptions
+
+        def _limited_session(model_path, sess_options=None, **kw):
+            if sess_options is None:
+                sess_options = _real_opts()
+            sess_options.intra_op_num_threads = 2
+            sess_options.inter_op_num_threads = 1
+            return _real_session(model_path, sess_options=sess_options, **kw)
+
+        _rutils.InferenceSession = _limited_session
         _OCR['engine'] = RapidOCR()
     result, _elapse = _OCR['engine'](np.array(img))  # type: ignore[operator]
     if not result:
@@ -371,6 +388,7 @@ class WeChatWatcher:
         self._lock = threading.Lock()
         self._seen: OrderedDict[str, None] = OrderedDict()  # 持久已见行：关窗/重开窗口不丢失
         self._last_shot: tuple[int, bytes] | None = None  # (hwnd, 截图字节) 用于跳过无变化帧
+        self._idle = 0  # 连续无变化轮数：达到 IDLE_TICKS 后轮询降速省 CPU
 
     def start(self) -> None:
         if threading.current_thread() is self._thread:
@@ -388,7 +406,7 @@ class WeChatWatcher:
 
     def _run(self) -> None:
         while True:
-            time.sleep(INTERVAL)
+            time.sleep(SLOW_INTERVAL if self._idle >= IDLE_TICKS else INTERVAL)
             try:
                 self._tick()
             except Exception as exc:  # noqa: BLE001 - 后台线程绝不崩
@@ -433,9 +451,11 @@ class WeChatWatcher:
             unchanged = self._last_shot == (hwnd, shot_bytes)
             self._last_shot = (hwnd, shot_bytes)
         if unchanged:
+            self._idle += 1  # 空闲轮数累计，达到阈值后轮询自动降速
             WATCH_STATE['status'] = '监听中'
             WATCH_STATE['detail'] = '画面无变化（跳过 OCR）' + multi
             return
+        self._idle = 0  # 画面有变化 → 恢复常规快节奏
 
         lines = _ocr_lines(img)
         # 剔除窗口顶部（标题栏+群公告横幅）与底部（输入框工具栏）的 UI 文字，
