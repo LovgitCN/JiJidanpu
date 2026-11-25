@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,37 @@ TABS = [
     ('income', '订单收入', ORDER_EMP_FILE, INCOME_SPEC),
     ('hall', '抢单大厅', IOG_FILE, HALL_SPEC),
 ]
+
+# 各标签按哪个时间字段倒序展示（大厅无时间列，保持接口原始顺序）
+_TAB_TIME_FIELDS = {
+    'income': ('completeTime', 'createTime'),
+    'orders': ('recOrderTime',),
+}
+
+
+def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
+    """把记录的时间字段解析成可比较的 datetime，取最新的一个。
+
+    接口时间形如「11-01 19:49」不带年份：先按当年解析，解析出未来日期
+    则回退一年（跨年老单）。解析失败返回 datetime.min（沉底）。
+    """
+    now = datetime.now()
+    best = datetime.min
+    for field in fields:
+        text = str(item.get(field) or '').strip()
+        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%m-%d %H:%M'):
+            try:
+                dt = datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+            if dt.year == 1900:
+                dt = dt.replace(year=now.year)
+                if dt > now:
+                    dt = dt.replace(year=now.year - 1)
+            if dt > best:
+                best = dt
+            break
+    return best
 
 
 def render_orders(ctx: dict[str, Any]) -> None:
@@ -87,6 +119,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
             if text:
                 items = [item for item in items
                          if any(text in str(value).lower() for value in item.values())]
+            # 按时间倒序展示：文件按首次抓取顺序存储，新记录会追加在尾部，
+            # 不排序的话最新完成的单会沉底
+            fields = _TAB_TIME_FIELDS.get(current, ())
+            items.sort(key=lambda item: _time_key(item, fields), reverse=True)
             return items
 
         def refresh() -> None:
