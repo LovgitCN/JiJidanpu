@@ -31,6 +31,8 @@ from nicegui import app, ui
 import auth
 import win_frame
 
+import Jidanpu_new  # 仅用其 LOGIN_EXPIRED 标志（登录过期后台检测）
+
 import jdp_login  # noqa: F401  仅 import：触发 @ui.page('/login') 路由注册
 
 from jdp_appearance import appearance_head, appearance_js, background_path, drag_support_js
@@ -161,6 +163,21 @@ def build(page_key: str) -> None:
     # 每个 client 页面构建时注入一次（随初始 HTML 执行），重复构建不会叠加
     ui.add_body_html(f'<script>{_VIS_JS}</script>')
     ui.on('jdp_win_visible', _on_win_visible)
+
+    # 登录过期监测：后台轮询发现业务接口返回「请先登录」时弹提示并跳回登录页。
+    # 必须同时满足「接口确实返回请先登录」+「auth 复核仍未登录」才跳转，
+    # 防止网络抖动 / WAF 468 造成误弹。
+    def _watch_login_expired() -> None:
+        if not Jidanpu_new.LOGIN_EXPIRED:
+            return
+        if auth.is_logged_in():
+            Jidanpu_new.LOGIN_EXPIRED = False  # 已重新登录或误报 → 复位
+            return
+        Jidanpu_new.LOGIN_EXPIRED = False
+        ui.notify('登录已过期，数据已停止更新，请重新登录', type='negative', timeout=6000)
+        ui.navigate.to('/login')
+
+    ui.timer(30, _watch_login_expired)
 
     frameless = NATIVE and str(SETTINGS.get('window_style', 'frameless')) != 'native'
     data = overview()

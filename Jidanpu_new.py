@@ -29,6 +29,10 @@ BILL_FILE = BASE_DIR / 'bill_summary.json'  # 在线清算汇总（只存最近�
 ORDER_STAT_FILE = BASE_DIR / 'my_order_stat.json'  # 我的订单汇总（接单总价 TotalRecFee）
 SAVE_FILE = BASE_DIR / 'cache.json'
 
+# 登录过期标志：任一业务接口返回「请先登录」时置位，
+# UI 层（Jidanpu_UI）轮询此标志弹提示并跳回登录页
+LOGIN_EXPIRED = False
+
 # ---------- 工具函数 ----------
 def to_float(value):
     """安全转 float，失败返回 0"""
@@ -130,13 +134,16 @@ def _is_login_expired(data) -> bool:
 
 def get_request(session, url, params, desc='请求'):
     """发送GET请求"""
+    global LOGIN_EXPIRED
     try:
         response = session.get(url, params=params, timeout=15)
         if response.status_code == 200:
             data = response.json()
             if _is_login_expired(data):
+                LOGIN_EXPIRED = True
                 print(f'{desc}失败: 登录已失效（请先登录），跳过写入')
                 return None
+            LOGIN_EXPIRED = False
             print(f'{desc}成功')
             return data
         else:
@@ -147,13 +154,16 @@ def get_request(session, url, params, desc='请求'):
 
 def post_request(session, url, data=None, desc='请求'):
     """发送POST请求"""
+    global LOGIN_EXPIRED
     try:
         response = session.post(url, data=data, timeout=15)
         if response.status_code == 200:
             result = response.json()
             if _is_login_expired(result):
+                LOGIN_EXPIRED = True
                 print(f'{desc}失败: 登录已失效（请先登录）')
                 return None
+            LOGIN_EXPIRED = False
             print(f'{desc}成功')
             return result
         else:
