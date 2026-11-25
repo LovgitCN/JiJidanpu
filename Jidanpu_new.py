@@ -117,13 +117,28 @@ def check_cookie_valid():
     return False
 
 # ---------- 请求函数 ----------
+def _is_login_expired(data) -> bool:
+    """识别「请先登录」类响应：cookie 失效时业务接口仍返回 HTTP 200，
+    body 形如 {'code': '0', 'msg': "'请先登录'", 'success': False}。
+    这类响应绝不能当数据写入缓存文件（会污染本地 json）。"""
+    if not isinstance(data, dict):
+        return False
+    msg = str(data.get('msg') or '')
+    return ('请先登录' in msg) or (data.get('success') is False
+                                  and str(data.get('code')) not in ('200', 200))
+
+
 def get_request(session, url, params, desc='请求'):
     """发送GET请求"""
     try:
         response = session.get(url, params=params, timeout=15)
         if response.status_code == 200:
+            data = response.json()
+            if _is_login_expired(data):
+                print(f'{desc}失败: 登录已失效（请先登录），跳过写入')
+                return None
             print(f'{desc}成功')
-            return response.json()
+            return data
         else:
             print(f'{desc}失败: {response.status_code}')
     except Exception as e:
@@ -135,8 +150,12 @@ def post_request(session, url, data=None, desc='请求'):
     try:
         response = session.post(url, data=data, timeout=15)
         if response.status_code == 200:
+            result = response.json()
+            if _is_login_expired(result):
+                print(f'{desc}失败: 登录已失效（请先登录）')
+                return None
             print(f'{desc}成功')
-            return response.json()
+            return result
         else:
             print(f'{desc}失败: {response.status_code}')
     except Exception as e:
@@ -317,60 +336,59 @@ def fetch_bill_summary(session):
 
 # ---------- 主函数 ----------
 def fetch_all_data():
-    """抓取所有数据"""
+    """抓取所有数据
+
+    注意：不要在入口用 check_cookie_valid 一票否决——站点存在两套鉴权，
+    /api/UserApi 判定登录失效时，/EmpAjax /UserAjax 等业务接口仍可能正常
+    返回数据（实测如此）。硬闸门会导致收入/清算/结算消息全部停止更新。
+    改为每步独立 try/except：哪个接口失败就跳过哪个，互不拖累。
+    """
     print('开始抓取集单铺数据...')
-    
-    # 检查登录状态
-    if not check_cookie_valid():
-        print('Cookie无效或过期，请先登录')
-        return False
-    
+
     try:
         # 初始化会话
         session = requests.Session()
         session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         })
-        
+
         # 加载cookie
         cookies = r_json(COOKIE_FILE)
         if cookies:
             session.cookies.update(cookies)
-        
-        # 顺序抓取数据
-        print('1. 抓取用户信息...')
-        user_info = fetch_user_info(session)
-        if user_info:
-            print(f'   用户: {user_info.get("name", "未知")} ({user_info.get("account", "未知")})')
-        
-        print('2. 抓取订单统计...')
-        summary = fetch_order_summary(session)
-        if summary:
-            print(f'   订单统计已更新')
-        
-        print('3. 抓取订单大厅...')
-        hall_orders = fetch_internal_orders(session)
-        print(f'   订单大厅: {len(hall_orders)}条')
-        
-        print('4. 抓取我的订单...')
-        my_orders = fetch_my_orders(session)
-        print(f'   我的订单: {len(my_orders)}条')
-        
-        print('5. 抓取收入数据...')
-        income = fetch_my_income(session)
-        print(f'   收入数据: {len(income)}条')
-        
-        print('6. 抓取结算消息...')
-        messages = fetch_salary_messages(session)
-        print(f'   结算消息: {len(messages)}条')
 
-        print('7. 抓取清算汇总...')
-        bills = fetch_bill_summary(session)
-        print(f'   清算汇总: {len(bills)}条')
+        # 顺序抓取数据（每步独立容错，失败不影响后续步骤）
+        steps = [
+            ('用户信息', lambda: fetch_user_info(session)),
+            ('订单统计', lambda: fetch_order_summary(session)),
+            ('订单大厅', lambda: fetch_internal_orders(session)),
+            ('我的订单', lambda: fetch_my_orders(session)),
+            ('收入数据', lambda: fetch_my_income(session)),
+            ('结算消息', lambda: fetch_salary_messages(session)),
+            ('清算汇总', lambda: fetch_bill_summary(session)),
+        ]
+        for i, (name, fn) in enumerate(steps, 1):
+            try:
+                result = fn()
+                if name == '订单大厅':
+                    print(f'{i}. 订单大厅: {len(result)}条')
+                elif name == '我的订单':
+                    print(f'{i}. 我的订单: {len(result)}条')
+                elif name == '收入数据':
+                    print(f'{i}. 收入数据: {len(result)}条')
+                elif name == '结算消息':
+                    print(f'{i}. 结算消息: {len(result)}条')
+                elif name == '清算汇总':
+                    print(f'{i}. 清算汇总: {len(result)}条')
+                else:
+                    print(f'{i}. {name}已更新')
+            except Exception as e:
+                print(f'{i}. {name}抓取失败: {e}')
+                traceback.print_exc()
 
         print('数据抓取完成！')
         return True
-        
+
     except Exception as e:
         print(f'抓取数据时出错: {e}')
         traceback.print_exc()
