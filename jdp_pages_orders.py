@@ -78,6 +78,27 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
     return best
 
 
+def _attach_hall_view(items: list[dict]) -> None:
+    """大厅行的展示单号与其他表保持一致：大厅接口只有真实 orderId，
+    而同一单进入「我的订单」后界面展示的是 orderIdView（展示单号）。
+    这里按 orderId 借用「我的订单」里的 orderIdView 挂到大厅行上，
+    build_rows 会优先展示它（无匹配时保持原样，就地修改）。"""
+    if not items:
+        return
+    views = {
+        str(o.get('orderId') or ''): str(o.get('orderIdView') or '')
+        for o in as_list(read_json(ORDER_FILE))
+        if o.get('orderId') and o.get('orderIdView')
+    }
+    if not views:
+        return
+    for item in items:
+        oid = str(item.get('orderId') or '')
+        view = views.get(oid)
+        if oid and view:
+            item['orderIdView'] = view
+
+
 def render_orders(ctx: dict[str, Any]) -> None:
     keyword = {'text': ''}
     sections: dict[str, dict[str, Any]] = {}
@@ -161,6 +182,8 @@ def render_orders(ctx: dict[str, Any]) -> None:
             attach_settle_status(items)  # 清算状态列（settingSta 关联）
         elif key == 'income':
             attach_income_settle(items)  # 收入记录自带 settingSta，直接转可读文案
+        elif key == 'hall':
+            _attach_hall_view(items)  # 展示单号与「我的订单」保持一致
         spec = section['spec']
         # 内容列（订单内容/项目）保全文并挂悬停气泡，与首页一致
         content_fields = [f for f in ('project', 'dlProject') if any(x == f for x, _ in spec)]
@@ -228,33 +251,43 @@ def render_orders(ctx: dict[str, Any]) -> None:
         _fast_notify(f'已导出 {len(rows)} 条到 exports/{target.name}', type='positive')
 
     # ---------- 页面骨架：三个分区卡片，同页展示 ----------
-    for index, (key, title, icon, path, spec) in enumerate(_SECTIONS):
+    def _build_card(key: str) -> None:
+        """按分区配置构建一张卡片，控件与状态存入 sections"""
+        _, title, icon, path, spec = next(cfg for cfg in _SECTIONS if cfg[0] == key)
+        search_input = None
         with ui.element('div').classes('card'):
             with ui.element('div').classes('toolbar').style('margin-bottom:12px'):
                 card_head(title, icon)
-                if index == 0:
-                    # 全局搜索与刷新放在第一个分区头部（搜索同时过滤三个表）
-                    search = ui.input(placeholder='搜索订单号 / 游戏 / 状态') \
+                if key == 'orders':
+                    # 全局搜索与刷新放在「我的订单」头部（搜索同时过滤三个表）
+                    search_input = ui.input(placeholder='搜索订单号 / 游戏 / 状态') \
                         .props('dense outlined clearable').classes('w-64')
                     ui.button('刷新', icon='refresh',
                               on_click=refresh_all).classes('btn-ghost')
                 ui.button('导出 CSV', icon='download',
-                          on_click=lambda k=key: export_section(k)).classes('btn-ghost')
+                          on_click=lambda: export_section(key)).classes('btn-ghost')
             chips_box = ui.element('div') if key == 'orders' else None
             count_label = ui.label('').classes('card-hint').style('margin-bottom:8px')
             table_box = ui.element('div').classes('w-full')
             img_panel = ui.element('div').classes('w-full') if key == 'orders' else None
             sections[key] = {
                 'key': key, 'title': title, 'path': path, 'spec': spec,
-                'chips': chips_box, 'count': count_label,
+                'chips': chips_box, 'count': count_label, 'search': search_input,
                 'table_box': table_box, 'img_panel': img_panel,
                 'state': {'sig': None, 'table': None, 'pagination': None},
             }
 
+    # 网格布局：我的订单 + 抢单大厅 同排（窄窗口自动换成单列），订单收入独占一排
+    with ui.element('div').classes('stack'):
+        with ui.element('div').classes('grid-2'):
+            _build_card('orders')
+            _build_card('hall')
+        _build_card('income')
+
     # 图片面板挂在「我的订单」分区下方（订单收入 / 抢单大厅不需要查看图片）
     _oim.ACTIVE_IMG_PANEL = sections['orders']['img_panel']
 
-    search.on_value_change(on_search)
+    sections['orders']['search'].on_value_change(on_search)
 
     # 大厅一键抢单：按钮点击事件与全局 JS 注入（仅订单管理页需要）
     ui.on('jdp_grab_order', on_grab_order)
