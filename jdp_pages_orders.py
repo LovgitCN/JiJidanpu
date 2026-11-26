@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import threading
 import time
 from datetime import datetime
@@ -103,6 +104,8 @@ def render_orders(ctx: dict[str, Any]) -> None:
         count_label = ui.label('').classes('card-hint').style('margin-bottom:10px')
         table_box = ui.element('div').classes('w-full')
         img_panel = ui.element('div').classes('w-full')  # 选中订单的图片预览区
+        # 表格状态：数据快照 sig + 当前表格引用（用于分页状态保留与恢复）
+        _table_state: dict[str, Any] = {'sig': None, 'table': None, 'pagination': None}
         # 声明本页的图片面板为当前活跃面板（全局共用）
         _oim.ACTIVE_IMG_PANEL = img_panel
 
@@ -140,14 +143,29 @@ def render_orders(ctx: dict[str, Any]) -> None:
             # 内容列（订单内容/项目）保全文并挂悬停气泡，与首页一致
             content_fields = [f for f in ('project', 'dlProject') if any(x == f for x, _ in spec)]
             columns, rows = build_rows(items, spec, full_fields=set(content_fields) or None)
-            table_box.clear()
             count_label.text = f'共 {len(rows)} 条记录'
+            # 数据快照比对：内容没变就不重建表格，保留用户改过的每页行数/页码/列排序
+            #（定时刷新每次整表重建会把分页状态定时重置回默认值）
+            sig = json.dumps(rows, ensure_ascii=False, default=str)
+            if sig == _table_state['sig']:
+                return
+            # 数据变了才重建：先记下旧表的分页状态（Quasar 的 pagination 含
+            # rowsPerPage / page / sortBy），重建后套回去
+            old_table = _table_state.get('table')
+            _table_state['pagination'] = old_table.pagination \
+                if old_table is not None else None
+            table_box.clear()
+            _table_state['sig'] = sig
             with table_box:
                 if rows:
-                    make_table(columns, rows, rows_per_page=10, status_field='orderSta',
-                               tooltip_fields=content_fields or None,
-                               grab_field='__grab' if current == 'hall' else '')
+                    table = make_table(columns, rows, rows_per_page=10, status_field='orderSta',
+                                       tooltip_fields=content_fields or None,
+                                       grab_field='__grab' if current == 'hall' else '')
+                    if _table_state['pagination']:
+                        table.pagination = _table_state['pagination']
+                    _table_state['table'] = table
                 else:
+                    _table_state['table'] = None
                     empty_state('暂无数据', 'table_rows')
 
         # ---------- 大厅一键抢单 ----------
