@@ -1,4 +1,5 @@
-"""集鸡蛋铺接单助手 · 订单管理页：三个分区数据表、搜索/导出 CSV、大厅一键抢单。"""
+"""集鸡蛋铺接单助手 · 订单管理页：左侧我的订单/抢单大厅精简列表 + 右侧图片框
++ 底部订单收入全字段表格。"""
 
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import jdp_order_images as _oim
 from jdp_common import (
     CLIPBOARD_JS,
     EXPORT_DIR,
-    GRAB_JS,
     IOG_FILE,
     ORDER_EMP_FILE,
     ORDER_FILE,
@@ -26,11 +26,8 @@ from jdp_common import (
     short,
 )
 from jdp_data import (
-    HALL_SPEC,
     INCOME_SPEC,
-    ORDER_SPEC,
     attach_income_settle,
-    attach_settle_status,
     build_rows,
 )
 from jdp_notify import _fast_notify
@@ -39,15 +36,8 @@ from jdp_pollers import HALL_POLLER, HallPoller
 from jdp_site import rec_order_internal
 from jdp_widgets import card_head, empty_state, make_table, order_amount_chips
 
-# 页面分区配置：key / 标题 / 图标 / 数据文件 / 列配置（三个表同页分区展示）
-_SECTIONS = [
-    ('orders', '我的订单', 'receipt_long', ORDER_FILE, ORDER_SPEC),
-    ('income', '订单收入', 'payments', ORDER_EMP_FILE, INCOME_SPEC),
-    ('hall', '抢单大厅', 'local_fire_department', IOG_FILE, HALL_SPEC),
-]
-
-# 各分区按哪个时间字段倒序展示（大厅无时间列，保持接口原始顺序）
-_TAB_TIME_FIELDS = {
+# 各数据源按哪个时间字段倒序展示（大厅保持接口原始顺序）
+_TIME_FIELDS = {
     'income': ('completeTime', 'createTime'),
     'orders': ('recOrderTime',),
 }
@@ -80,7 +70,14 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
 
 def render_orders(ctx: dict[str, Any]) -> None:
     keyword = {'text': ''}
-    sections: dict[str, dict[str, Any]] = {}
+
+    # 左侧两个精简列表的状态（快照 + 容器引用，随骨架构建填充）
+    _list_state: dict[str, dict[str, Any]] = {
+        'orders': {'snap': None, 'box': None, 'count': None, 'chips': None},
+        'hall': {'snap': None, 'box': None, 'count': None, 'chips': None},
+    }
+    # 底部收入表状态（数据快照 + 表格引用，用于分页状态保留与恢复）
+    _income_state: dict[str, Any] = {'sig': None, 'table': None, 'pagination': None}
 
     # ---------- 大厅一键抢单 ----------
     def _grab_info(order_id: str) -> dict[str, Any]:
@@ -108,7 +105,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
             _fast_notify(str(result['msg']), type='positive' if ok else 'negative',
                       position='top')
             if ok:
-                # 抢到的订单会从大厅消失 → 立即强刷大厅缓存，表格随自动刷新更新
+                # 抢到的订单会从大厅消失 → 立即强刷大厅缓存，列表随自动刷新更新
                 threading.Thread(target=HALL_POLLER.force_poll, daemon=True).start()
 
         timer = ui.timer(0.8, _check)
@@ -125,7 +122,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 ui.label('确认抢单？').style('font-size:15px;font-weight:600')
             ui.label(f'{game} · {project}') \
                 .style('font-size:13px;opacity:.9;margin-top:2px')
-            ui.label(f'价格 ¥{fee} · 单号 {short(order_id, 26)}') \
+            ui.label(f'价格 {fee} · 单号 {short(order_id, 26)}') \
                 .style('font-size:12px;opacity:.65;margin-top:2px')
             with ui.row().classes('w-full justify-end q-mt-md'):
                 ui.button('取消', on_click=dialog.close).props('flat no-caps')
@@ -133,89 +130,115 @@ def render_orders(ctx: dict[str, Any]) -> None:
                     .props('unelevated no-caps color=amber-7 text-color=dark')
         dialog.open()
 
-    def on_grab_order(e) -> None:
-        order_id = str(e.args or '').strip()
-        if order_id:
-            _confirm_grab(order_id)
-
-    # ---------- 数据加载与导出 ----------
-    def _section_items(section: dict[str, Any]) -> list[dict]:
-        items = as_list(read_json(section['path']))
+    # ---------- 数据加载 ----------
+    def _filtered(path, fields: tuple[str, ...]) -> list[dict]:
+        items = as_list(read_json(path))
         text = keyword['text'].strip().lower()
         if text:
             items = [item for item in items
                      if any(text in str(value).lower() for value in item.values())]
-        # 按时间倒序展示：文件按首次抓取顺序存储，新记录会追加在尾部，
-        # 不排序的话最新完成的单会沉底
-        fields = _TAB_TIME_FIELDS.get(section['key'], ())
-        items.sort(key=lambda item: _time_key(item, fields), reverse=True)
+        if fields:
+            # 按时间倒序展示：文件按首次抓取顺序存储，新记录会追加在尾部
+            items.sort(key=lambda item: _time_key(item, fields), reverse=True)
         return items
 
-    def _section_refresh(section: dict[str, Any]) -> None:
-        items = _section_items(section)
-        key = section['key']
+    def _refresh_list(key: str) -> None:
+        """重建左侧精简列表：只展示 订单号 / 价格 / 订单内容"""
+        state = _list_state[key]
         if key == 'orders':
-            section['chips'].clear()
-            with section['chips']:
-                order_amount_chips()
-            attach_settle_status(items)  # 清算状态列（settingSta 关联）
-        elif key == 'income':
-            attach_income_settle(items)  # 收入记录自带 settingSta，直接转可读文案
-        spec = section['spec']
-        # 内容列（订单内容/项目）保全文并挂悬停气泡，与首页一致
-        content_fields = [f for f in ('project', 'dlProject') if any(x == f for x, _ in spec)]
-        columns, rows = build_rows(items, spec, full_fields=set(content_fields) or None)
-        section['count'].text = f'共 {len(rows)} 条记录'
-        # 数据快照比对：内容没变就不重建表格，保留用户改过的每页行数/页码/列排序
-        #（定时刷新每次整表重建会把分页状态定时重置回默认值）
-        state = section['state']
-        sig = json.dumps(rows, ensure_ascii=False, default=str)
-        if sig == state['sig']:
+            items = _filtered(ORDER_FILE, _TIME_FIELDS['orders'])
+            rows = [{
+                'oid': str(o.get('orderId') or ''),
+                'view': str(o.get('orderIdView') or '') or str(o.get('orderId') or ''),
+                'proj': str(o.get('project') or ''),
+                'fee': money(o.get('recFee')),
+            } for o in items]
+        else:
+            items = _filtered(IOG_FILE, ())
+            rows = [{
+                'oid': str(i.get('orderId') or ''),
+                'view': str(i.get('jionOrder') or '') or str(i.get('orderId') or ''),
+                'proj': str(i.get('project') or ''),
+                'fee': money(i.get('recFee')),
+            } for i in items]
+        # 数据快照比对：内容没变不动 DOM（点击看图等交互不被定时刷新打断）
+        snap = json.dumps(rows, ensure_ascii=False, default=str)
+        if snap == state['snap']:
             return
-        # 数据变了才重建：先记下旧表的分页状态（Quasar 的 pagination 含
-        # rowsPerPage / page / sortBy），重建后套回去
-        old_table = state.get('table')
+        state['snap'] = snap
+        state['count'].text = f'共 {len(rows)} 条'
+        if key == 'orders':
+            state['chips'].clear()
+            with state['chips']:
+                order_amount_chips()
+        state['box'].clear()
+        with state['box']:
+            if not rows:
+                empty_state('暂无数据' if key == 'orders' else '大厅暂时没有数据', 'inbox')
+                return
+            for r in rows:
+                proj = r['proj'] or '-'
+                if key == 'orders':
+                    with ui.element('div').classes('list-item clickable') \
+                            .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
+                        with ui.element('div').classes('list-main'):
+                            ui.label(short(proj, 24)).classes('list-title').tooltip(proj)
+                            ui.label(f'{short(r["view"], 20)} · {r["fee"]}').classes('list-sub')
+                else:
+                    with ui.element('div').classes('list-item'):
+                        with ui.element('div').classes('list-main clickable') \
+                                .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
+                            ui.label(short(proj, 20)).classes('list-title').tooltip(proj)
+                            ui.label(f'{short(r["view"], 18)} · {r["fee"]}').classes('list-sub')
+                        ui.button('抢单', icon='bolt',
+                                  on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
+                            .props('dense no-caps').classes('btn-ghost')
+
+    def _refresh_income() -> None:
+        """重建底部收入全字段表格（数据快照比对 + 分页状态保留）"""
+        items = _filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
+        attach_income_settle(items)  # 收入记录自带 settingSta，直接转可读文案
+        columns, rows = build_rows(items, INCOME_SPEC, full_fields={'dlProject'})
+        _income_count.text = f'共 {len(rows)} 条记录'
+        sig = json.dumps(rows, ensure_ascii=False, default=str)
+        if sig == _income_state['sig']:
+            return
+        # 数据变了才重建：先记下旧表的分页状态（rowsPerPage / page / sortBy），
+        # 重建后套回去，避免定时刷新把每页行数/页码定时重置回默认值
+        old_table = _income_state.get('table')
         pagination = old_table.pagination if old_table is not None else None
-        section['table_box'].clear()
-        state['sig'] = sig
-        with section['table_box']:
+        _income_box.clear()
+        _income_state['sig'] = sig
+        with _income_box:
             if rows:
                 table = make_table(columns, rows, rows_per_page=10, status_field='orderSta',
-                                   tooltip_fields=content_fields or None,
-                                   row_click=(key == 'orders'),  # 仅「我的订单」支持行点击查看图片
-                                   grab_field='__grab' if key == 'hall' else '')
+                                   tooltip_fields=['dlProject'])
                 if pagination:
                     table.pagination = pagination
-                state['table'] = table
+                _income_state['table'] = table
             else:
-                state['table'] = None
+                _income_state['table'] = None
                 empty_state('暂无数据', 'table_rows')
 
     def refresh_all() -> None:
-        for section in sections.values():
-            _section_refresh(section)
+        _refresh_list('orders')
+        _refresh_list('hall')
+        _refresh_income()
 
     def on_search(event) -> None:
         keyword['text'] = event.value or ''
         refresh_all()
 
-    def export_section(key: str) -> None:
-        section = sections[key]
-        spec = section['spec']
-        items = _section_items(section)
+    def _export_income() -> None:
+        items = _filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
         if not items:
             _fast_notify('没有可导出的数据', type='warning')
             return
-        if key == 'orders':
-            attach_settle_status(items)  # 导出包含清算状态列
-        elif key == 'income':
-            attach_income_settle(items)
-        # 导出时内容列保留全文；动作伪列（__ 开头）不导出
-        content_fields = {f for f in ('project', 'dlProject') if any(x == f for x, _ in spec)}
-        columns, rows = build_rows(items, spec, full_fields=content_fields or None)
+        attach_income_settle(items)
+        columns, rows = build_rows(items, INCOME_SPEC, full_fields={'dlProject'})
         columns = [c for c in columns if not str(c['name']).startswith('__')]
         EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-        target = EXPORT_DIR / f'{section["title"]}_{time.strftime("%Y%m%d_%H%M%S")}.csv'
+        target = EXPORT_DIR / f'订单收入_{time.strftime("%Y%m%d_%H%M%S")}.csv'
         try:
             with open(target, 'w', encoding='utf-8-sig', newline='') as f:
                 writer = csv.DictWriter(f, fieldnames=[c['name'] for c in columns])
@@ -227,59 +250,57 @@ def render_orders(ctx: dict[str, Any]) -> None:
             return
         _fast_notify(f'已导出 {len(rows)} 条到 exports/{target.name}', type='positive')
 
-    # ---------- 页面骨架：三个分区卡片，同页展示 ----------
-    def _build_card(key: str) -> None:
-        """按分区配置构建一张卡片，控件与状态存入 sections"""
-        _, title, icon, path, spec = next(cfg for cfg in _SECTIONS if cfg[0] == key)
-        search_input = None
+    # ---------- 页面骨架 ----------
+    with ui.element('div').classes('stack'):
+        # 上半区：左侧两个精简列表（1.65fr）+ 右侧图片框架（1fr），窄窗口自动换单列
+        with ui.element('div').classes('grid-main'):
+            with ui.element('div').classes('stack'):
+                # 我的订单
+                with ui.element('div').classes('card'):
+                    with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
+                        card_head('我的订单', 'receipt_long')
+                        count = ui.label('').classes('card-hint')
+                    chips = ui.element('div').style('margin-bottom:8px')
+                    box = ui.element('div').classes('w-full')
+                    _list_state['orders'].update({'box': box, 'count': count, 'chips': chips})
+                # 抢单大厅
+                with ui.element('div').classes('card'):
+                    with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
+                        card_head('抢单大厅', 'local_fire_department')
+                        count = ui.label('').classes('card-hint')
+                    box = ui.element('div').classes('w-full')
+                    _list_state['hall'].update({'box': box, 'count': count})
+            # 右列：图片框架（选中我的订单/大厅订单后在此展示）
+            img_panel = ui.element('div').classes('w-full')
+        # 下半区：订单收入全字段表格
         with ui.element('div').classes('card'):
             with ui.element('div').classes('toolbar').style('margin-bottom:12px'):
-                card_head(title, icon)
-                if key == 'orders':
-                    # 全局搜索与刷新放在「我的订单」头部（搜索同时过滤三个表）
-                    search_input = ui.input(placeholder='搜索订单号 / 游戏 / 状态') \
-                        .props('dense outlined clearable').classes('w-64')
-                    ui.button('刷新', icon='refresh',
-                              on_click=refresh_all).classes('btn-ghost')
+                card_head('订单收入', 'payments')
+                # 全局搜索与刷新（搜索同时过滤两个列表和收入表）
+                search = ui.input(placeholder='搜索订单号 / 游戏 / 状态') \
+                    .props('dense outlined clearable').classes('w-64')
+                ui.button('刷新', icon='refresh',
+                          on_click=refresh_all).classes('btn-ghost')
                 ui.button('导出 CSV', icon='download',
-                          on_click=lambda: export_section(key)).classes('btn-ghost')
-            chips_box = ui.element('div') if key == 'orders' else None
-            count_label = ui.label('').classes('card-hint').style('margin-bottom:8px')
-            table_box = ui.element('div').classes('w-full')
-            img_panel = ui.element('div').classes('w-full') if key == 'orders' else None
-            sections[key] = {
-                'key': key, 'title': title, 'path': path, 'spec': spec,
-                'chips': chips_box, 'count': count_label, 'search': search_input,
-                'table_box': table_box, 'img_panel': img_panel,
-                'state': {'sig': None, 'table': None, 'pagination': None},
-            }
+                          on_click=_export_income).classes('btn-ghost')
+            _income_count = ui.label('').classes('card-hint').style('margin-bottom:8px')
+            _income_box = ui.element('div').classes('w-full')
 
-    # 网格布局：我的订单 + 抢单大厅 同排（窄窗口自动换成单列），订单收入独占一排
-    with ui.element('div').classes('stack'):
-        with ui.element('div').classes('grid-2'):
-            _build_card('orders')
-            _build_card('hall')
-        _build_card('income')
+    # 图片框架声明为当前活跃面板（我的订单/大厅行点击都会渲染到这里）
+    _oim.ACTIVE_IMG_PANEL = img_panel
 
-    # 图片面板挂在「我的订单」分区下方（订单收入 / 抢单大厅不需要查看图片）
-    _oim.ACTIVE_IMG_PANEL = sections['orders']['img_panel']
-
-    sections['orders']['search'].on_value_change(on_search)
-
-    # 大厅一键抢单：按钮点击事件与全局 JS 注入（仅订单管理页需要）
-    ui.on('jdp_grab_order', on_grab_order)
-    ui.run_javascript(GRAB_JS)
+    search.on_value_change(on_search)
 
     refresh_all()
-    show_order_images('')  # 图片面板初始提示
+    show_order_images('')  # 图片框架初始提示
 
-    # 订单管理页：每 INTERVAL 秒自动刷新三个分区（读文件，轻量）
+    # 订单管理页：每 INTERVAL 秒自动刷新（读文件，轻量）
     # 同时强制触发一次后台轮询，保证大厅数据新鲜
     def _auto_refresh() -> None:
         threading.Thread(target=HALL_POLLER.force_poll, daemon=True).start()
         refresh_all()
     ui.timer(HallPoller.INTERVAL, _auto_refresh)
 
-    # 页面渲染完毕，DOM 已就绪 → 注入表格行点击事件委托 JS 与剪贴板助手
+    # 页面渲染完毕，DOM 已就绪 → 注入表格行点击事件委托 JS 与剪贴板助手（收入表用）
     ui.run_javascript(ROW_CLICK_JS)
     ui.run_javascript(CLIPBOARD_JS)
