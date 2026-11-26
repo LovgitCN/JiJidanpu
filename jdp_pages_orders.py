@@ -78,27 +78,6 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
     return best
 
 
-def _attach_hall_view(items: list[dict]) -> None:
-    """大厅行的展示单号与其他表保持一致：大厅接口只有真实 orderId，
-    而同一单进入「我的订单」后界面展示的是 orderIdView（展示单号）。
-    这里按 orderId 借用「我的订单」里的 orderIdView 挂到大厅行上，
-    build_rows 会优先展示它（无匹配时保持原样，就地修改）。"""
-    if not items:
-        return
-    views = {
-        str(o.get('orderId') or ''): str(o.get('orderIdView') or '')
-        for o in as_list(read_json(ORDER_FILE))
-        if o.get('orderId') and o.get('orderIdView')
-    }
-    if not views:
-        return
-    for item in items:
-        oid = str(item.get('orderId') or '')
-        view = views.get(oid)
-        if oid and view:
-            item['orderIdView'] = view
-
-
 def render_orders(ctx: dict[str, Any]) -> None:
     keyword = {'text': ''}
     sections: dict[str, dict[str, Any]] = {}
@@ -182,8 +161,6 @@ def render_orders(ctx: dict[str, Any]) -> None:
             attach_settle_status(items)  # 清算状态列（settingSta 关联）
         elif key == 'income':
             attach_income_settle(items)  # 收入记录自带 settingSta，直接转可读文案
-        elif key == 'hall':
-            _attach_hall_view(items)  # 展示单号与「我的订单」保持一致
         spec = section['spec']
         # 内容列（订单内容/项目）保全文并挂悬停气泡，与首页一致
         content_fields = [f for f in ('project', 'dlProject') if any(x == f for x, _ in spec)]
