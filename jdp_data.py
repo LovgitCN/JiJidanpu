@@ -195,7 +195,7 @@ INCOME_SPEC = [
 ]
 
 HALL_SPEC = [
-    ('orderId', '订单号'),
+    ('jionOrder', '订单号'),   # 大厅展示 jionOrder（接单号），与订单收入的单号保持一致
     ('gameName', '游戏'),
     ('project', '项目'),
     ('recFee', '价格'),
