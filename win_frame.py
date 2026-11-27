@@ -42,6 +42,20 @@ SW_RESTORE = 9
 HWND_TOPMOST = -1
 HWND_NOTOPMOST = -2
 
+# ---- 去非客户区（顶部黑带根因） ------------------------------------------- #
+# _enable_resize 给无边框窗口补 WS_THICKFRAME 后，Windows 会重新划出一圈非客户区
+# （DWM 深色模式把它画成顶部一条明显黑带）。标准修法：子类化窗口过程，把
+# WM_NCCALCSIZE(wParam=TRUE) 返回 0 → 整个窗口都是客户区，黑带消失；
+# 再在 WM_NCHITTEST 手动返回边缘热区，保住四边/四角的拖拽缩放。
+WM_NCCALCSIZE = 0x0083
+WM_NCHITTEST = 0x0084
+HTCLIENT = 1
+HTLEFT, HTRIGHT, HTTOP = 10, 11, 12
+HTTOPLEFT, HTTOPRIGHT = 13, 14
+HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT = 15, 16, 17
+SM_CXSIZEFRAME = 32      # 缩放边框宽度
+SM_CXPADDEDBORDER = 92   # Win10+ 额外内边距
+
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 DWMWA_BORDER_COLOR = 34
@@ -148,6 +162,102 @@ def _enable_resize(hwnd: int) -> None:
         _log(f'enable_resize failed: {traceback.format_exc()}')
 
 
+# ---- 非客户区移除（顶部黑带修复） ----------------------------------------- #
+SUBCLASSPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_ssize_t,   # 返回 LRESULT
+    wintypes.HWND, ctypes.c_uint,   # hwnd, msg
+    ctypes.c_size_t, ctypes.c_ssize_t,  # wParam, lParam
+    ctypes.c_size_t, ctypes.c_ssize_t)  # uIdSubclass, dwRefData
+
+_nc_proc_ref = None   # 保持回调引用，被子类化后回调若被 GC 会直接崩进程
+_nc_installed: dict[int, bool] = {}  # hwnd → 已安装（reapply 重复调用只装一次）
+
+
+def _frame_pad() -> int:
+    """缩放热区宽度：SM_CXSIZEFRAME + SM_CXPADDEDBORDER。"""
+    user32 = ctypes.windll.user32
+    return user32.GetSystemMetrics(SM_CXSIZEFRAME) + user32.GetSystemMetrics(SM_CXPADDEDBORDER)
+
+
+def _frame_hit_test(hwnd: int, lparam: int) -> int | None:
+    """WM_NCHITTEST：窗口边缘热区内返回对应缩放值；不在边缘返回 None（走默认）。"""
+    try:
+        if ctypes.windll.user32.IsZoomed(hwnd):
+            return None  # 最大化时无需边缘缩放
+        x = ctypes.c_short(lparam & 0xFFFF).value
+        y = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+        rect = wintypes.RECT()
+        if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+        pad = _frame_pad()
+        left = x - rect.left < pad
+        right = rect.right - x < pad
+        top = y - rect.top < pad
+        bottom = rect.bottom - y < pad
+        if top and left:
+            return HTTOPLEFT
+        if top and right:
+            return HTTOPRIGHT
+        if bottom and left:
+            return HTBOTTOMLEFT
+        if bottom and right:
+            return HTBOTTOMRIGHT
+        if left:
+            return HTLEFT
+        if right:
+            return HTRIGHT
+        if top:
+            return HTTOP
+        if bottom:
+            return HTBOTTOM
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _nc_subclass_proc(hwnd, msg, wparam, lparam, _uid, _ref):  # noqa: ANN001 - ctypes 回调
+    if msg == WM_NCCALCSIZE and wparam:
+        try:
+            if ctypes.windll.user32.IsZoomed(hwnd):
+                # 最大化时窗口矩形会按隐藏的缩放边框向屏幕外溢出 pad 像素，
+                # 把内容区往里收同样宽度，避免四边内容被裁掉一圈
+                pad = _frame_pad()
+                rect = ctypes.cast(lparam, ctypes.POINTER(wintypes.RECT)).contents
+                rect.left += pad
+                rect.top += pad
+                rect.right -= pad
+                rect.bottom -= pad
+        except Exception:  # noqa: BLE001
+            pass
+        return 0  # 整个窗口 = 客户区，WS_THICKFRAME 的黑带不再出现
+    if msg == WM_NCHITTEST:
+        hit = _frame_hit_test(hwnd, lparam)
+        if hit is not None:
+            return hit
+    return ctypes.windll.comctl32.DefSubclassProc(hwnd, msg, wparam, lparam)
+
+
+def _kill_nonclient_area(hwnd: int) -> None:
+    """子类化窗口过程，去掉 WS_THICKFRAME 带回的非客户区（顶部黑带）。"""
+    global _nc_proc_ref
+    if not IS_WINDOWS or _nc_installed.get(hwnd):
+        return
+    try:
+        _nc_proc_ref = SUBCLASSPROC(_nc_subclass_proc)
+        comctl32 = ctypes.windll.comctl32
+        if not comctl32.SetWindowSubclass(wintypes.HWND(hwnd), _nc_proc_ref, 1, 0):
+            _log(f'SetWindowSubclass failed: {ctypes.GetLastError()}')
+            return
+        _nc_installed[hwnd] = True
+        # 立即按新 NC 区域重排（不加 SWP_FRAMECHANGED 黑带要等下次窗口变化才消失）
+        ctypes.windll.user32.SetWindowPos(
+            wintypes.HWND(hwnd), None, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+        _log('nonclient area removed (top black band fix)')
+    except Exception:  # noqa: BLE001
+        _log(f'kill_nonclient_area failed: {traceback.format_exc()}')
+
+
 def _apply(hwnd: int, frameless: bool) -> None:
     if not hwnd:
         return
@@ -161,6 +271,7 @@ def _apply(hwnd: int, frameless: bool) -> None:
         # 无边框时也让 DWM 画一圈柔和阴影；同时补上缩放边框
         _dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE)
         _enable_resize(hwnd)
+        _kill_nonclient_area(hwnd)  # 去掉 thickframe 带回的非客户区（顶部黑带）
         # 边框透明：DWMWA_COLOR_NONE (0xFFFFFFFE) 完全去掉 1px 描边，
         # 圆角和阴影仍由 DWM 绘制。c_int(-2) 与 DWORD 0xFFFFFFFE 位模式相同。
         _dwm_set(hwnd, DWMWA_BORDER_COLOR, -2)
