@@ -262,6 +262,17 @@ def _kill_nonclient_area(hwnd: int, form=None) -> None:
                 user32.SetWindowPos(
                     wintypes.HWND(hwnd), None, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+                # 客户区经 SWP_FRAMECHANGED 变大后，WinForms 的 Dock 布局不一定跟着
+                # 重算 → WebView2 停在旧尺寸，右/下露出黑边。强制重排并轻推一次
+                # ClientSize，保证 Dock=Fill 重新铺满整个客户区。
+                try:
+                    import System.Windows.Forms as WinForms  # noqa: PLC0415
+                    form.PerformLayout()
+                    size = form.ClientSize
+                    form.ClientSize = WinForms.Size(size.Width + 1, size.Height)
+                    form.ClientSize = size
+                except Exception:  # noqa: BLE001
+                    _log(f'relayout failed: {traceback.format_exc()}')
                 _log('nonclient area removed (top black band fix)')
             else:
                 _log(f'SetWindowSubclass failed: tid={ctypes.windll.kernel32.GetCurrentThreadId()} '
