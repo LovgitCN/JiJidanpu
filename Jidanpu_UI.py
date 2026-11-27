@@ -301,9 +301,10 @@ def build(page_key: str) -> None:
 
         with header:
             # ---------------------------------------------------------------
-            # 左上角游戏盒：启动游戏 + 服务器切换共用入口。
-            # 盒子只显示一个游戏图标（比导航项大一号），点击弹下拉菜单；
-            # 图标颜色随状态流转：启动中(沙漏) → 游戏中(绿色对勾)
+            # 左上角游戏盒（比导航项大一号）：
+            #   左半 = 启动游戏（图标 + 文字），点击直接启动；
+            #   右半 = 服务器切换纯图标，点击打开切换弹窗。
+            # 图标/文字随状态流转：启动中(沙漏) → 游戏中(绿色对勾)
             # ---------------------------------------------------------------
             game_state: dict[str, Any] = {'launching': False, 'running': False,
                                           'result': None, 'dirty': False}
@@ -364,29 +365,28 @@ def build(page_key: str) -> None:
                 _render_game_btn()
                 threading.Thread(target=_game_launch_worker, daemon=True).start()
 
-            with ui.element('div').classes('game-anchor no-drag'):
-                game_btn = ui.element('div').classes('game-box')
-                with ui.menu().props('auto-close').classes('title-menu game-menu'):
-                    with ui.menu_item(on_click=_launch_game_clicked):
-                        ui.icon('sports_esports').classes('title-menu-icon')
-                        ui.label('启动游戏')
-                        game_menu_state = ui.label('').classes('menu-state')
-                    with ui.menu_item(on_click=lambda: open_server_switch()):
-                        ui.icon('swap_horiz').classes('title-menu-icon')
-                        ui.label('游戏服务器切换')
+            with ui.element('div').classes('game-box no-drag'):
+                # 左半：启动游戏（图标 + 文字，状态实时流转）
+                game_launch = ui.element('div').classes('game-launch')
+                game_launch.on('click', _launch_game_clicked)
+                with game_launch:
+                    game_icon = ui.icon('sports_esports').classes('game-icon')
+                    game_label = ui.label('启动游戏')
+                ui.element('div').classes('game-sep')
+                # 右半：只保留一个图标的服务器切换入口
+                with ui.element('div').classes('game-switch') as game_switch:
+                    ui.icon('swap_horiz')
+                    with ui.tooltip('切换服务器'):
+                        pass
+                game_switch.on('click', lambda: open_server_switch())
 
             def _render_game_btn() -> None:
                 launching, running = game_state['launching'], game_state['running']
-                game_btn.clear()
-                with game_btn:
-                    icon = 'hourglass_top' if launching else \
-                        ('check_circle' if running else 'sports_esports')
-                    ui.icon(icon).classes('game-box-icon'
-                                          + (' running' if running and not launching else ''))
-                try:
-                    game_menu_state.set_text('启动中…' if launching else ('游戏中' if running else ''))
-                except Exception:  # noqa: BLE001 - 菜单已销毁时静默
-                    pass
+                game_icon.name = 'hourglass_top' if launching else \
+                    ('check_circle' if running else 'sports_esports')
+                game_icon.classes(replace='game-icon'
+                                  + (' running' if running and not launching else ''))
+                game_label.text = '启动中…' if launching else ('游戏中' if running else '启动游戏')
 
             def _game_tick() -> None:
                 result = game_state['result']

@@ -175,20 +175,29 @@ body::after {
 }
 .nav-btn .q-icon { font-size: 17px; }
 /* 导航栏游戏启动按钮：常态强调色，游戏中转绿色 */
-/* ---- 左上角游戏盒：启动游戏 + 服务器切换共用入口 ---- */
-.game-anchor { flex: 0 0 auto; display: flex; align-items: center; position: relative; }
+/* ---- 左上角游戏盒：启动游戏（图标+文字） + 服务器切换（纯图标）同盒 ---- */
 .game-box {
-  width: 46px; height: 46px; border-radius: 14px;
-  display: flex; align-items: center; justify-content: center;
+  flex: 0 0 auto;
+  display: flex; align-items: stretch; height: 46px;
+  border-radius: 14px; overflow: hidden;
   background: var(--soft); border: 1px solid var(--line);
-  cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease;
 }
-.game-box:hover { background: var(--soft-strong); border-color: var(--scrollbar); }
-.game-box-icon { font-size: 26px; color: var(--accent); }
-.game-box-icon.running { color: #34d399; }
-.game-menu .q-item { min-height: 40px; padding: 0 14px; font-size: 13.5px; }
-.game-menu .q-item .q-icon { font-size: 20px; }
+.game-launch {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  font-size: 14px; color: var(--accent); cursor: pointer;
+  transition: background 0.18s ease;
+}
+.game-launch:hover { background: var(--soft-strong); }
+.game-launch .game-icon { font-size: 24px; color: var(--accent); }
+.game-launch .game-icon.running { color: #34d399; }
+.game-sep { width: 1px; margin: 9px 0; background: var(--line); }
+.game-switch {
+  display: flex; align-items: center; padding: 0 10px;
+  color: var(--text-3); cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+.game-switch:hover { background: var(--soft-strong); color: var(--accent); }
+.game-switch .q-icon { font-size: 20px; }
 
 .spacer { flex: 1 1 auto; }
 
