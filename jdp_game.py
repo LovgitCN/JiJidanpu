@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import string
 import subprocess
@@ -183,10 +184,12 @@ def launch_game() -> tuple[bool, str]:
     if exe is None:
         return False, f'未找到{GAME_LABEL}客户端，请手动选择游戏主程序（{GAME_EXE_NAME}）'
     try:
-        # 独立进程组 + 脱离：退出本应用不会杀掉游戏；工作目录设为 exe 所在目录
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=flags,
-                         close_fds=True)
-        return True, f'{GAME_LABEL}已启动'
+        # 鸣潮主程序带 requireAdministrator 清单，CreateProcess（subprocess.Popen）
+        # 会报 WinError 740；必须走 ShellExecute，open 动词会按清单自动弹 UAC 提权
+        ret = ctypes.windll.shell32.ShellExecuteW(
+            None, 'open', str(exe), None, str(exe.parent), 1)  # SW_SHOWNORMAL
+        if ret > 32:
+            return True, f'{GAME_LABEL}已启动'
+        return False, f'启动失败（ShellExecute 返回 {ret}）'
     except OSError as exc:
         return False, f'启动失败：{exc}'
