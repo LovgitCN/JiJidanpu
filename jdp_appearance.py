@@ -79,7 +79,7 @@ def drag_support_js() -> str:
 (function() {
   if (window.__jdpDragInstalled) return;
   window.__jdpDragInstalled = true;
-  var INTERACTIVE = 'button, .q-btn, input, textarea, .q-field, .nav-btn, a, .q-uploader';
+  var INTERACTIVE = 'button, .q-btn, input, textarea, .q-field, .nav-btn, a, .q-uploader, .game-launch, .game-switch';
   document.addEventListener('pointerdown', function(e) {
     if (e.button !== 0) return;
     var el = e.target.closest ? e.target.closest('.pywebview-drag-region') : null;
