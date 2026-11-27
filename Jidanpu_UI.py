@@ -461,7 +461,7 @@ def build(page_key: str) -> None:
                         with ui.menu_item(on_click=_pick_game_exe):
                             ui.icon('sports_esports').classes('title-menu-icon')
                             ui.label('游戏路径设置')
-                        with ui.menu_item(on_click=open_server_switch):
+                        with ui.menu_item(on_click=lambda: open_server_switch()):
                             ui.icon('swap_horiz').classes('title-menu-icon')
                             ui.label('游戏服务器切换')
                         ui.separator()
