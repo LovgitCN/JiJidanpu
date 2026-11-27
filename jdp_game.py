@@ -2,14 +2,16 @@
 
 启动目标是游戏目录里的引导程序 Wuthering Waves.exe（与 OK-WW 同款方案）：
 Client-Win64-Shipping.exe 带 requireAdministrator 清单且需启动器校验，直接拉起会报
-WinError 740 或被拒；引导程序必须以管理员权限启动（runas），否则会报
-"kuro: Use launcher to start game!"——OK-WW 启动 PC 游戏前同样强制整个程序提权。
+WinError 740 或被拒；引导程序必须以管理员权限启动（runas），并携带 -krqlv=<包体>
+参数（新版启动器校验，NGA 2026-10 确认，OK-WW 同款实现，缺省会退回 hd）。
 进程检测仍以 Client-Win64-Shipping.exe 为准（这才是游戏本体进程）。
 """
 
 from __future__ import annotations
 
+import base64
 import ctypes
+import json
 import os
 import string
 import subprocess
@@ -21,6 +23,7 @@ from jdp_common import SETTINGS, save_settings
 GAME_EXE_NAME = 'Client-Win64-Shipping.exe'   # 游戏本体进程（用于检测是否在运行）
 BOOTSTRAP_EXE_NAME = 'Wuthering Waves.exe'    # 引导程序（实际启动目标）
 GAME_LABEL = '鸣潮'
+GAME_PACKAGES = ('sd', 'hd', 'uhd')           # 启动器包体分档（-krqlv 参数取值）
 
 # 库街区/KRLauncher 注册表（最可靠）：每个游戏渠道子键下记录游戏安装目录
 _KRLAUNCHER_KEY = r'SOFTWARE\kurogame\KRLauncher'
@@ -119,6 +122,49 @@ def _search_exe(root: Path, name: str, depth: int = 2) -> Path | None:
     return None
 
 
+def _read_launcher_config(path: Path, encoded: bool = False) -> dict:
+    """读启动器配置 JSON；platform_ui_state.bin 是 base64 + XOR 0x63 混淆的 UI 状态。"""
+    try:
+        data = path.read_bytes()
+        if encoded:
+            data = bytes(value ^ 0x63 for value in base64.b64decode(data, validate=True))
+        config = json.loads(data.decode('utf-8-sig'))
+        return config if isinstance(config, dict) else {}
+    except (OSError, ValueError, UnicodeError):
+        return {}
+
+
+def detect_game_package(game_exe_path: Path) -> str | None:
+    """读启动器记录的当前包体分档（sd/hd/uhd），同 OK-WW detect_game_package。"""
+    game_folder = Path(game_exe_path).parent
+    state = _read_launcher_config(
+        game_folder.parent / 'kr_game_cache' / 'platform_ui_state.bin', encoded=True)
+    active = state.get('activeGameScope')
+    recent_games = state.get('recentGames')
+    recent = recent_games.get('Aki') if isinstance(recent_games, dict) else None
+    for scope in (active, recent):
+        if not isinstance(scope, dict):
+            continue
+        if scope is active and scope.get('gameIdentity') != 'Aki':
+            continue
+        package = scope.get('bundleName')
+        if isinstance(package, str) and package.lower() in GAME_PACKAGES:
+            return package.lower()
+    # 下载清单只在包体唯一时才可信
+    manifest = _read_launcher_config(game_folder / 'launcherDownloadConfig.json')
+    bundles = manifest.get('bundles')
+    if isinstance(bundles, dict):
+        packages = {name.lower() for name in bundles if name.lower() in GAME_PACKAGES}
+        if len(packages) == 1:
+            return packages.pop()
+    return None
+
+
+def get_game_launch_arguments(exe: Path) -> str:
+    """启动参数：-krqlv=<包体>（新版启动器校验必需，检测失败退回 hd）。"""
+    return f'-krqlv={detect_game_package(exe) or "hd"}'
+
+
 def _common_path_probes() -> list[Path]:
     drives = (d for d in string.ascii_uppercase if os.path.exists(f'{d}:\\'))
     return [Path(tpl.format(d=f'{d}:')) / BOOTSTRAP_EXE_NAME
@@ -188,10 +234,10 @@ def launch_game() -> tuple[bool, str]:
         return False, (f'未找到{GAME_LABEL}引导程序，请手动选择游戏目录下的 '
                        f'{BOOTSTRAP_EXE_NAME}（不要选 Client-Win64-Shipping.exe）')
     try:
-        # runas 强制走 UAC 提权：引导程序在无管理员权限时会报
-        # "kuro: Use launcher to start game!"（OK-WW 同样要求整个程序以管理员运行）
+        # runas 强制走 UAC 提权 + -krqlv=<包体> 参数（新版启动器校验必需）
         ret = ctypes.windll.shell32.ShellExecuteW(
-            None, 'runas', str(exe), None, str(exe.parent), 1)  # SW_SHOWNORMAL
+            None, 'runas', str(exe), get_game_launch_arguments(exe),
+            str(exe.parent), 1)  # SW_SHOWNORMAL
         if ret > 32:
             return True, f'{GAME_LABEL}已启动'
         return False, f'启动失败（ShellExecute 返回 {ret}）'
