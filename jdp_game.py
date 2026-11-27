@@ -2,7 +2,8 @@
 
 启动目标是游戏目录里的引导程序 Wuthering Waves.exe（与 OK-WW 同款方案）：
 Client-Win64-Shipping.exe 带 requireAdministrator 清单且需启动器校验，直接拉起会报
-WinError 740 或被拒；引导程序自己完成 KRSDK 握手并拉起真正的游戏进程。
+WinError 740 或被拒；引导程序必须以管理员权限启动（runas），否则会报
+"kuro: Use launcher to start game!"——OK-WW 启动 PC 游戏前同样强制整个程序提权。
 进程检测仍以 Client-Win64-Shipping.exe 为准（这才是游戏本体进程）。
 """
 
@@ -187,9 +188,10 @@ def launch_game() -> tuple[bool, str]:
         return False, (f'未找到{GAME_LABEL}引导程序，请手动选择游戏目录下的 '
                        f'{BOOTSTRAP_EXE_NAME}（不要选 Client-Win64-Shipping.exe）')
     try:
-        # ShellExecute：引导程序若需提权会自动弹 UAC，不需要也能正常启动
+        # runas 强制走 UAC 提权：引导程序在无管理员权限时会报
+        # "kuro: Use launcher to start game!"（OK-WW 同样要求整个程序以管理员运行）
         ret = ctypes.windll.shell32.ShellExecuteW(
-            None, 'open', str(exe), None, str(exe.parent), 1)  # SW_SHOWNORMAL
+            None, 'runas', str(exe), None, str(exe.parent), 1)  # SW_SHOWNORMAL
         if ret > 32:
             return True, f'{GAME_LABEL}已启动'
         return False, f'启动失败（ShellExecute 返回 {ret}）'
