@@ -237,28 +237,49 @@ def _nc_subclass_proc(hwnd, msg, wparam, lparam, _uid, _ref):  # noqa: ANN001 - 
     return ctypes.windll.comctl32.DefSubclassProc(hwnd, msg, wparam, lparam)
 
 
-def _kill_nonclient_area(hwnd: int) -> None:
-    """子类化窗口过程，去掉 WS_THICKFRAME 带回的非客户区（顶部黑带）。"""
+def _kill_nonclient_area(hwnd: int, form=None) -> None:
+    """子类化窗口过程，去掉 WS_THICKFRAME 带回的非客户区（顶部黑带）。
+
+    SetWindowSubclass 只能在**窗口所属线程**调用；pywebview 的 start 回调和
+    事件处理器都不在 GUI 线程上，直接调会返回 FALSE。所以优先把安装动作经
+    WinForms 的 Form.BeginInvoke 派发到窗口线程执行（form 可用时）。
+    """
     global _nc_proc_ref
     if not IS_WINDOWS or _nc_installed.get(hwnd):
         return
-    try:
-        _nc_proc_ref = SUBCLASSPROC(_nc_subclass_proc)
-        comctl32 = ctypes.windll.comctl32
-        if not comctl32.SetWindowSubclass(wintypes.HWND(hwnd), _nc_proc_ref, 1, 0):
-            _log(f'SetWindowSubclass failed: {ctypes.GetLastError()}')
+
+    def _do() -> None:
+        global _nc_proc_ref
+        if _nc_installed.get(hwnd):
             return
-        _nc_installed[hwnd] = True
-        # 立即按新 NC 区域重排（不加 SWP_FRAMECHANGED 黑带要等下次窗口变化才消失）
-        ctypes.windll.user32.SetWindowPos(
-            wintypes.HWND(hwnd), None, 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
-        _log('nonclient area removed (top black band fix)')
-    except Exception:  # noqa: BLE001
-        _log(f'kill_nonclient_area failed: {traceback.format_exc()}')
+        try:
+            comctl32 = ctypes.WinDLL('comctl32', use_last_error=True)
+            user32 = ctypes.WinDLL('user32', use_last_error=True)
+            _nc_proc_ref = SUBCLASSPROC(_nc_subclass_proc)
+            if comctl32.SetWindowSubclass(wintypes.HWND(hwnd), _nc_proc_ref, 1, 0):
+                _nc_installed[hwnd] = True
+                # 立即按新 NC 区域重排（不加 SWP_FRAMECHANGED 黑带要等窗口变化才消失）
+                user32.SetWindowPos(
+                    wintypes.HWND(hwnd), None, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+                _log('nonclient area removed (top black band fix)')
+            else:
+                _log(f'SetWindowSubclass failed: tid={ctypes.windll.kernel32.GetCurrentThreadId()} '
+                     f'err={ctypes.get_last_error()}')
+        except Exception:  # noqa: BLE001
+            _log(f'kill_nonclient_area failed: {traceback.format_exc()}')
+
+    if form is not None:
+        try:
+            import System  # noqa: PLC0415
+            form.BeginInvoke(System.Action(_do))
+            return
+        except Exception:  # noqa: BLE001 - 句柄未建好/已销毁时退回直接调用
+            _log(f'BeginInvoke failed, try direct: {traceback.format_exc()}')
+    _do()
 
 
-def _apply(hwnd: int, frameless: bool) -> None:
+def _apply(hwnd: int, frameless: bool, form=None) -> None:
     if not hwnd:
         return
     # 深色模式：标题栏、菜单、边框都跟随深色
@@ -271,7 +292,7 @@ def _apply(hwnd: int, frameless: bool) -> None:
         # 无边框时也让 DWM 画一圈柔和阴影；同时补上缩放边框
         _dwm_set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE)
         _enable_resize(hwnd)
-        _kill_nonclient_area(hwnd)  # 去掉 thickframe 带回的非客户区（顶部黑带）
+        _kill_nonclient_area(hwnd, form=form)  # 去掉 thickframe 带回的非客户区（顶部黑带）
         # 边框透明：DWMWA_COLOR_NONE (0xFFFFFFFE) 完全去掉 1px 描边，
         # 圆角和阴影仍由 DWM 绘制。c_int(-2) 与 DWORD 0xFFFFFFFE 位模式相同。
         _dwm_set(hwnd, DWMWA_BORDER_COLOR, -2)
@@ -284,7 +305,9 @@ def _apply(hwnd: int, frameless: bool) -> None:
 def _patch_window(window, frameless: bool) -> None:
     hwnd = _hwnd_of(window)
     if hwnd:
-        _apply(hwnd, frameless)
+        # window.native 是 winforms 平台的 BrowserView（Form 子类），
+        # BeginInvoke 需要它把安装动作派发到窗口线程
+        _apply(hwnd, frameless, form=getattr(window, 'native', None))
 
 
 def _bring_to_front(hwnd: int) -> None:
