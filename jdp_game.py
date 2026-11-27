@@ -1,0 +1,180 @@
+"""集鸡蛋铺接单助手 · 游戏一键启动：鸣潮客户端路径自动查找 + 独立进程启动。
+
+查找顺序：SETTINGS 手动指定 → 注册表卸载表（鸣潮/Kuro/Wuthering）→ 常见安装路径探测。
+启动用 DETACHED_PROCESS：应用退出不会带走游戏进程。
+"""
+
+from __future__ import annotations
+
+import os
+import string
+import subprocess
+import winreg
+from pathlib import Path
+
+from jdp_common import SETTINGS, save_settings
+
+GAME_EXE_NAME = 'Client-Win64-Shipping.exe'  # 鸣潮游戏主程序
+GAME_LABEL = '鸣潮'
+
+# 注册表卸载表位置（鸣潮官方启动器 / Epic 安装都会在这里留下卸载项）
+_UNINSTALL_KEYS = (
+    (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'),
+    (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+    (winreg.HKEY_CURRENT_USER, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+)
+# 库街区/KRLauncher 注册表（最可靠）：每个游戏渠道子键下记录游戏安装目录
+_KRLAUNCHER_KEY = r'SOFTWARE\kurogame\KRLauncher'
+# 命中判定：卸载项 DisplayName / InstallLocation / DisplayIcon 含这些关键词
+_GAME_KEYWORDS = ('鸣潮', 'Wuthering Waves', 'Kuro', '库街区')
+# 启动器安装目录下游戏主程序的固定相对位置（UE 标准目录结构）
+_UE_GAME_PATH_PARTS = ('Wuthering Waves Game', 'Client', 'Binaries', 'Win64')
+
+# 常见安装目录模板（按盘符 × 常见父目录组合探测）
+_COMMON_PATH_TEMPLATES = (
+    r'{d}\Program Files\Wuthering Waves\Wuthering Waves Game',
+    r'{d}\Program Files (x86)\Wuthering Waves\Wuthering Waves Game',
+    r'{d}\Wuthering Waves\Wuthering Waves Game',
+    r'{d}\Wuthering Waves Game',
+    r'{d}\Games\Wuthering Waves\Wuthering Waves Game',
+    r'{d}\Game\Wuthering Waves\Wuthering Waves Game',
+)
+
+
+def _reg_uninstall_dirs() -> list[Path]:
+    """扫描卸载表，返回鸣潮相关安装目录（含 DisplayIcon 指向的 exe 路径）。"""
+    found: list[Path] = []
+    for hive, path in _UNINSTALL_KEYS:
+        try:
+            with winreg.OpenKey(hive, path) as root:
+                for i in range(winreg.QueryInfoKey(root)[0]):
+                    sub = winreg.EnumKey(root, i)
+                    try:
+                        with winreg.OpenKey(root, sub) as item:
+                            name = _reg_value(item, 'DisplayName')
+                            if not name or not any(k in name for k in _GAME_KEYWORDS):
+                                continue
+                            # InstallLocation 是安装目录；DisplayIcon 可能是 exe 或带 ",0" 后缀
+                            for field in ('InstallLocation', 'DisplayIcon'):
+                                value = _reg_value(item, field)
+                                if value:
+                                    value = value.strip().strip('"')
+                                    if field == 'DisplayIcon':
+                                        # DisplayIcon 常带图标索引后缀（如 "...exe,0"）
+                                        value = value[:value.rfind(',')] if value.rfind(',') > 0 else value
+                                    if value:
+                                        found.append(Path(value))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
+def _krlauncher_dirs() -> list[Path]:
+    """读取库街区启动器注册表，返回各渠道记录的游戏安装目录。"""
+    found: list[Path] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _KRLAUNCHER_KEY) as root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                sub = winreg.EnumKey(root, i)
+                try:
+                    with winreg.OpenKey(root, sub) as item:
+                        path = _reg_value(item, 'SingleLauncherInstallPath')
+                        if path:
+                            found.append(Path(path))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return found
+
+
+def _reg_value(item, field: str) -> str:  # noqa: ANN001 - winreg 句柄
+    try:
+        return str(winreg.QueryValueEx(item, field)[0])
+    except OSError:
+        return ''
+
+
+def _search_exe(root: Path, name: str, depth: int = 2) -> Path | None:
+    """在目录内限深搜索指定 exe（鸣潮安装目录文件很多，不能无限递归）。"""
+    if depth < 0 or not root.is_dir():
+        return None
+    target = root / name
+    if target.exists():
+        return target
+    try:
+        for entry in os.scandir(root):
+            if entry.is_dir(follow_symlinks=False):
+                hit = _search_exe(Path(entry.path), name, depth - 1)
+                if hit:
+                    return hit
+    except OSError:
+        pass
+    return None
+
+
+def _common_path_probes() -> list[Path]:
+    drives = (d for d in string.ascii_uppercase if os.path.exists(f'{d}:\\'))
+    return [Path(tpl.format(d=f'{d}:')) / GAME_EXE_NAME
+            for d in drives for tpl in _COMMON_PATH_TEMPLATES]
+
+
+def find_game_exe(refresh: bool = False) -> Path | None:
+    """定位游戏主程序。refresh=True 忽略缓存重新查找（路径失效时也自动重找）。"""
+    if not refresh:
+        saved = str(SETTINGS.get('game_exe') or '')
+        if saved.lower().endswith('.exe') and Path(saved).exists():
+            return Path(saved)
+    # 1) 库街区启动器注册表：SingleLauncherInstallPath 就是游戏安装目录
+    for loc in _krlauncher_dirs():
+        hit = loc.joinpath(*_UE_GAME_PATH_PARTS) / GAME_EXE_NAME
+        if hit.exists():
+            save_game_exe(str(hit))
+            return hit
+        hit = _search_exe(loc, GAME_EXE_NAME)
+        if hit:
+            save_game_exe(str(hit))
+            return hit
+    # 2) 注册表卸载表：鸣潮相关安装目录内限深搜索游戏主程序
+    for loc in _reg_uninstall_dirs():
+        if loc.is_file():
+            # DisplayIcon 指向 exe（通常是启动器）：游戏主程序在它旁边或子目录里
+            hit = loc if loc.name == GAME_EXE_NAME else _search_exe(loc.parent, GAME_EXE_NAME)
+        else:
+            hit = _search_exe(loc, GAME_EXE_NAME)
+        if hit:
+            save_game_exe(str(hit))
+            return hit
+    # 3) 常见路径探测
+    for probe in _common_path_probes():
+        if probe.exists():
+            save_game_exe(str(probe))
+            return probe
+    return None
+
+
+def save_game_exe(path: str) -> bool:
+    """手动选择的路径存入设置（校验是 exe 且存在）。"""
+    exe = Path(path)
+    if exe.exists() and exe.suffix.lower() == '.exe':
+        SETTINGS['game_exe'] = str(exe)
+        save_settings()
+        return True
+    return False
+
+
+def launch_game() -> tuple[bool, str]:
+    """启动游戏。返回 (是否成功, 提示消息)。"""
+    exe = find_game_exe()
+    if exe is None:
+        return False, f'未找到{GAME_LABEL}客户端，请手动选择游戏主程序（{GAME_EXE_NAME}）'
+    try:
+        # 独立进程组 + 脱离：退出本应用不会杀掉游戏；工作目录设为 exe 所在目录
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=flags,
+                         close_fds=True)
+        return True, f'{GAME_LABEL}已启动'
+    except OSError as exc:
+        return False, f'启动失败：{exc}'

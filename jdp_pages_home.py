@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any
 
-from nicegui import ui
+from nicegui import app, ui
 
 import Jidanpu_new
 
@@ -28,6 +28,7 @@ from jdp_common import (
     short,
 )
 from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order_amounts
+from jdp_game import GAME_EXE_NAME, find_game_exe, launch_game, save_game_exe
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
@@ -147,6 +148,68 @@ def render_home(ctx: dict[str, Any]) -> None:
                 # 定时重读本地数据：获取线程落盘后无需手动刷新首页即可看到订单
                 # 5 秒一次（读本地 json 开销极小），配合登录后立即获取，数据几秒内自动出现
                 ui.timer(5, _refresh_orders_card)
+
+            # 游戏启动：一键启动鸣潮客户端（路径自动查找，找不到可手动选择）
+            game_box = ui.element('div')
+
+            async def _pick_game_exe() -> None:
+                """原生文件选择器手动指定游戏主程序（浏览器预览模式不可用）。"""
+                window = app.native.main_window
+                if window is None:
+                    _fast_notify('浏览器预览模式不支持选择文件，请用打包版操作', type='info')
+                    return
+                try:
+                    import webview
+                    dialog_type = int(getattr(webview.FileDialog, 'OPEN', 10))
+                except Exception:  # noqa: BLE001
+                    dialog_type = 10
+                try:
+                    selected = await window.create_file_dialog(
+                        dialog_type,
+                        file_types=('游戏主程序 (*.exe)', '所有文件 (*.*)'),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    _fast_notify(f'打开文件选择器失败：{exc}', type='negative')
+                    return
+                if not selected:
+                    return
+                if save_game_exe(str(selected[0])):
+                    _refresh_game_card()
+                    _fast_notify('游戏路径已保存，可直接一键启动', type='positive')
+                else:
+                    _fast_notify(f'所选文件无效，请选择 {GAME_EXE_NAME}', type='warning')
+
+            async def _launch_clicked() -> None:
+                ok, msg = launch_game()
+                if ok:
+                    _fast_notify(msg, type='positive')
+                    return
+                _fast_notify(msg, type='warning')
+                await _pick_game_exe()
+
+            def _refresh_game_card() -> None:
+                game_box.clear()
+                with game_box:
+                    exe = find_game_exe()
+                    if exe:
+                        with ui.element('div').classes('list-item'):
+                            with ui.element('div').classes('list-main'):
+                                ui.label('鸣潮 · 已就绪').classes('list-title')
+                                ui.label(short(str(exe), 46)).classes('list-sub')
+                            ui.button('一键启动', icon='play_arrow',
+                                      on_click=_launch_clicked) \
+                                .props('unelevated dense no-caps').classes('btn-primary')
+                        ui.button('更换路径', icon='folder_open',
+                                  on_click=_pick_game_exe) \
+                            .props('flat dense no-caps').classes('btn-ghost')
+                    else:
+                        empty_state(f'未找到鸣潮客户端，可手动选择 {GAME_EXE_NAME}',
+                                    'sports_esports', '手动选择', _pick_game_exe)
+
+            with ui.element('div').classes('card'):
+                card_head('游戏启动', 'sports_esports', '一键启动鸣潮客户端')
+                _refresh_game_card()
+
             # 图片面板（本页活跃面板）
             home_img_panel = ui.element('div').classes('w-full')
             _oim.ACTIVE_IMG_PANEL = home_img_panel
