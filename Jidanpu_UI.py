@@ -35,6 +35,7 @@ import win_frame
 import Jidanpu_new  # 仅用其 LOGIN_EXPIRED 标志（登录过期后台检测）
 
 import jdp_login  # noqa: F401  仅 import：触发 @ui.page('/login') 路由注册
+import jdp_wwswitch  # 鸣潮服务器切换（vendored ww-manager 封装）
 
 from jdp_appearance import appearance_head, appearance_js, background_path, drag_support_js
 from jdp_common import (
@@ -405,6 +406,14 @@ def build(page_key: str) -> None:
                 _render_game_btn()
                 ui.timer(2, _game_tick)
 
+                # 服务器切换：导航按钮 → 弹窗（进度条 + 日志）
+                ww_entry = ui.element('div').classes('no-drag')
+                ww_entry.on('click', lambda: open_server_switch())
+                with ww_entry:
+                    with ui.element('div').classes('nav-btn'):
+                        ui.icon('swap_horiz')
+                        ui.label('切换服务器')
+
             # 右侧工具条：绝对定位到右边，不参与 flex 流，让 nav 不受其挤偏
             with ui.element('div').classes('titlebar-right-tools no-drag'):
                 # 账号胶囊：点击弹下拉 —— 我的（个人信息）/ 纯享模式
@@ -452,6 +461,9 @@ def build(page_key: str) -> None:
                         with ui.menu_item(on_click=_pick_game_exe):
                             ui.icon('sports_esports').classes('title-menu-icon')
                             ui.label('游戏路径设置')
+                        with ui.menu_item(on_click=open_server_switch):
+                            ui.icon('swap_horiz').classes('title-menu-icon')
+                            ui.label('游戏服务器切换')
                         ui.separator()
                         with ui.menu_item(on_click=open_about):
                             ui.icon('help_outline').classes('title-menu-icon')
@@ -471,6 +483,95 @@ def build(page_key: str) -> None:
 
         if frameless:
             header.on('dblclick', lambda: window_control('toggle'))
+
+        # ------------------------------------------------------------------- #
+        # 鸣潮服务器切换弹窗：三服按钮 + 进度条 + 实时日志，失败时红显失败详情
+        # 切换在 jdp_wwswitch 后台线程执行，这里 0.25s 轮询 STATE 刷新界面；
+        # 弹窗关了切换照常进行，完成/失败时仍会弹系统通知。
+        # ------------------------------------------------------------------- #
+        with ui.dialog() as ww_dlg, ui.card().style('min-width:520px;max-width:680px'):
+            ui.label('鸣潮服务器切换').classes('card-title').style('margin-bottom:2px')
+            ui.label('切换 = 校验并替换两服差异文件并改写启动配置；'
+                     '首次切到某服可能要下载大量文件，请耐心等待') \
+                .classes('card-hint').style('margin-bottom:8px')
+            ww_cur = ui.label('').classes('card-hint').style('margin-bottom:6px')
+            with ui.row().classes('w-full').style('gap:8px'):
+                ww_buttons: dict[str, Any] = {}
+                for _key, _label in jdp_wwswitch.WW_SERVERS:
+                    ww_buttons[_key] = ui.button(_label, on_click=lambda k=_key: _ww_start(k)) \
+                        .props('outline no-caps').classes('ww-server-btn')
+            ww_prog = ui.linear_progress(value=0).classes('ww-server-progress w-full')
+            with ui.row().classes('w-full justify-between').style('font-size:12px'):
+                ww_phase = ui.label('空闲')
+                ww_speed = ui.label('')
+            ww_log = ui.log(max_lines=300).classes('ww-switch-log w-full')
+            with ui.row().classes('w-full justify-end').style('margin-top:6px'):
+                ui.button('关闭', on_click=ww_dlg.close).classes('btn-ghost')
+
+        ww_ui_state: dict[str, Any] = {'shown': 0}
+
+        def _ww_start(target: str) -> None:
+            if is_game_running():
+                _fast_notify('游戏正在运行，请先退出游戏再切换服务器', type='warning')
+                return
+            ok, msg = jdp_wwswitch.start_switch(target)
+            if ok:
+                ww_ui_state['shown'] = 0
+                ww_log.clear()
+                _fast_notify(f'开始切换到{jdp_wwswitch.SERVER_LABELS[target]}…', type='info')
+            else:
+                _fast_notify(msg, type='warning')
+            _ww_tick()
+
+        def _ww_tick() -> None:
+            snap = jdp_wwswitch.snapshot()
+            running = snap['running']
+            for _btn in ww_buttons.values():
+                _btn.disable() if running else _btn.enable()
+            ww_prog.value = snap['progress']
+            phase = snap['phase'] or '空闲'
+            ww_phase.text = phase
+            if snap['error']:
+                ww_phase.style('color:var(--pill-danger);font-weight:600')
+            elif snap['finished']:
+                ww_phase.style('color:var(--pill-ok);font-weight:600')
+            else:
+                ww_phase.style('color:var(--text-2)')
+            speed = snap['speed']
+            ww_speed.text = f'{speed / 1024 / 1024:.1f} MB/s' if running and speed else ''
+            logs = snap['logs']
+            shown = ww_ui_state['shown']
+            if len(logs) > shown:
+                for line in logs[shown:]:
+                    try:
+                        ww_log.push(line)
+                    except Exception:  # noqa: BLE001 - 元素已销毁
+                        return
+                ww_ui_state['shown'] = len(logs)
+            elif not logs and shown:
+                ww_log.clear()
+                ww_ui_state['shown'] = 0
+            cur = jdp_wwswitch.current_server()
+            cur_text = jdp_wwswitch.SERVER_LABELS.get(cur, '未知') if cur else '未知（请先设置游戏路径）'
+            text = f'当前服务器：{cur_text}'
+            if running:
+                text += f'　→　目标：{jdp_wwswitch.SERVER_LABELS.get(snap["target"], snap["target"])}'
+            ww_cur.text = text
+            # 完成事件（弹窗关着也能收到通知）
+            finished = snap['finished']
+            if finished is not None:
+                jdp_wwswitch.clear_finished()
+                _fast_notify(
+                    f'鸣潮已切换到{jdp_wwswitch.SERVER_LABELS.get(snap["target"], "")}'
+                    if finished else '服务器切换失败，点「切换服务器」查看失败日志',
+                    type='positive' if finished else 'negative', timeout=4000)
+
+        def open_server_switch() -> None:
+            ww_dlg.open()
+            _ww_tick()
+
+        _ww_tick()
+        ui.timer(0.25, _ww_tick)
 
         with ui.element('div').classes('app-content'):
             content = ui.element('div').classes('container')

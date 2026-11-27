@@ -559,6 +559,17 @@ html[data-theme="light"] .q-field--focused .q-field__label { color: var(--menu-a
 }
 .crawl-log > div { white-space: pre-wrap; word-break: break-all; }
 
+/* ---- 鸣潮服务器切换弹窗 ---- */
+.ww-switch-log {
+  height: 230px;
+  background: var(--log-bg); border: 1px solid var(--line); border-radius: 11px;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace; font-size: 12px;
+  color: var(--text-2); padding: 8px 10px;
+}
+.ww-switch-log > div { white-space: pre-wrap; word-break: break-all; }
+.ww-server-progress { color: var(--accent); }
+.ww-server-btn.q-btn { border: 1px solid var(--line); border-radius: 10px; }
+
 .q-notification { border-radius: 12px !important; background: var(--notify-bg) !important; color: var(--text) !important; }
 .q-icon { line-height: 1; }
 
