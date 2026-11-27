@@ -165,6 +165,18 @@ def save_game_exe(path: str) -> bool:
     return False
 
 
+def is_game_running() -> bool:
+    """检查鸣潮主程序是否正在运行（tasklist 按映像名过滤）。"""
+    try:
+        out = subprocess.run(
+            ['tasklist', '/FI', f'IMAGENAME eq {GAME_EXE_NAME}', '/NH'],
+            capture_output=True, text=True, timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        return GAME_EXE_NAME.lower() in (out.stdout or '').lower()
+    except Exception:  # noqa: BLE001 - 查询失败按未运行处理
+        return False
+
+
 def launch_game() -> tuple[bool, str]:
     """启动游戏。返回 (是否成功, 提示消息)。"""
     exe = find_game_exe()

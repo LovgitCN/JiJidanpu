@@ -28,7 +28,7 @@ from jdp_common import (
     short,
 )
 from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order_amounts
-from jdp_game import GAME_EXE_NAME, find_game_exe, launch_game, save_game_exe
+from jdp_game import GAME_EXE_NAME, find_game_exe, is_game_running, launch_game, save_game_exe
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
@@ -150,7 +150,10 @@ def render_home(ctx: dict[str, Any]) -> None:
                 ui.timer(5, _refresh_orders_card)
 
             # 游戏启动：一键启动鸣潮客户端（路径自动查找，找不到可手动选择）
+            # 状态机：已就绪 → 启动中…（点击后）→ 运行中（检测到游戏进程）
             game_box = ui.element('div')
+            game_state: dict[str, Any] = {'launching': False, 'running': False,
+                                          'result': None, 'snap': None}
 
             async def _pick_game_exe() -> None:
                 """原生文件选择器手动指定游戏主程序（浏览器预览模式不可用）。"""
@@ -174,41 +177,86 @@ def render_home(ctx: dict[str, Any]) -> None:
                 if not selected:
                     return
                 if save_game_exe(str(selected[0])):
-                    _refresh_game_card()
+                    game_state['running'] = is_game_running()
+                    _refresh_game_tick()
                     _fast_notify('游戏路径已保存，可直接一键启动', type='positive')
                 else:
                     _fast_notify(f'所选文件无效，请选择 {GAME_EXE_NAME}', type='warning')
 
             async def _launch_clicked() -> None:
-                ok, msg = launch_game()
-                if ok:
-                    _fast_notify(msg, type='positive')
+                if game_state['launching']:
                     return
-                _fast_notify(msg, type='warning')
-                await _pick_game_exe()
+                game_state['launching'] = True
+                game_state['result'] = None
+                _refresh_game_tick()
 
-            def _refresh_game_card() -> None:
+                def _launch_worker() -> None:
+                    ok, msg = launch_game()
+                    if ok:
+                        # 冷启动游戏进程出现可能要十几秒，轮询检测（最多 90 秒）
+                        for _ in range(45):
+                            time.sleep(2)
+                            if is_game_running():
+                                ok, msg = True, '鸣潮已启动'
+                                break
+                        else:
+                            ok, msg = False, ('已发出启动指令，但 90 秒内未检测到游戏进程，'
+                                              '游戏可能已在运行或启动失败')
+                    game_state['launching'] = False
+                    game_state['running'] = ok
+                    game_state['result'] = (ok, msg)
+
+                threading.Thread(target=_launch_worker, daemon=True).start()
+
+            def _render_game_card() -> None:
                 game_box.clear()
                 with game_box:
                     exe = find_game_exe()
-                    if exe:
-                        with ui.element('div').classes('list-item'):
-                            with ui.element('div').classes('list-main'):
-                                ui.label('鸣潮 · 已就绪').classes('list-title')
-                                ui.label(short(str(exe), 46)).classes('list-sub')
+                    if exe is None:
+                        empty_state(f'未找到鸣潮客户端，可手动选择 {GAME_EXE_NAME}',
+                                    'sports_esports', '手动选择', _pick_game_exe)
+                        return
+                    status = '启动中…' if game_state['launching'] else \
+                        ('运行中' if game_state['running'] else '已就绪')
+                    with ui.element('div').classes('list-item'):
+                        with ui.element('div').classes('list-main'):
+                            ui.label(f'鸣潮 · {status}').classes('list-title')
+                            ui.label(short(str(exe), 46)).classes('list-sub')
+                        if game_state['launching']:
+                            ui.button('启动中…', icon='hourglass_top') \
+                                .props('unelevated dense no-caps disable').classes('btn-primary')
+                        elif game_state['running']:
+                            ui.button('运行中', icon='check_circle') \
+                                .props('unelevated dense no-caps disable').classes('btn-primary')
+                        else:
                             ui.button('一键启动', icon='play_arrow',
                                       on_click=_launch_clicked) \
                                 .props('unelevated dense no-caps').classes('btn-primary')
-                        ui.button('更换路径', icon='folder_open',
-                                  on_click=_pick_game_exe) \
-                            .props('flat dense no-caps').classes('btn-ghost')
-                    else:
-                        empty_state(f'未找到鸣潮客户端，可手动选择 {GAME_EXE_NAME}',
-                                    'sports_esports', '手动选择', _pick_game_exe)
+                    ui.button('更换路径', icon='folder_open',
+                              on_click=_pick_game_exe) \
+                        .props('flat dense no-caps').classes('btn-ghost')
+
+            def _refresh_game_tick() -> None:
+                # 后台启动线程的完成结果 → 弹通知
+                result = game_state['result']
+                if result is not None:
+                    game_state['result'] = None
+                    _fast_notify(result[1], type='positive' if result[0] else 'warning')
+                # 非启动状态下轮询游戏进程，运行状态变了才重绘（热更新策略）
+                if not game_state['launching']:
+                    running = is_game_running()
+                    if running != game_state['running']:
+                        game_state['running'] = running
+                snap = (game_state['launching'], game_state['running'])
+                if snap == game_state['snap']:
+                    return
+                game_state['snap'] = snap
+                _render_game_card()
 
             with ui.element('div').classes('card'):
                 card_head('游戏启动', 'sports_esports', '一键启动鸣潮客户端')
-                _refresh_game_card()
+                _refresh_game_tick()
+                ui.timer(2, _refresh_game_tick)
 
             # 图片面板（本页活跃面板）
             home_img_panel = ui.element('div').classes('w-full')
