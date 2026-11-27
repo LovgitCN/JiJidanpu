@@ -174,6 +174,11 @@ body::after {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .nav-btn .q-icon { font-size: 17px; }
+/* 导航栏游戏启动按钮：常态强调色，游戏中转绿色 */
+.nav-btn.game-nav-btn { color: var(--accent); }
+.nav-btn.game-nav-btn:hover { color: var(--accent); }
+.nav-btn.game-nav-btn.running,
+.nav-btn.game-nav-btn.running:hover { color: #34d399; }
 
 .spacer { flex: 1 1 auto; }
 

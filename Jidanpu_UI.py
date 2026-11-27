@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,7 @@ from jdp_common import (
 )
 from jdp_crawler import CRAWLER
 from jdp_data import overview
+from jdp_game import GAME_EXE_NAME, BOOTSTRAP_EXE_NAME, find_game_exe, is_game_running, launch_game, save_game_exe
 from jdp_notify import _VIS_JS, _fast_notify, _on_win_visible, trim_working_set
 from jdp_wechat import WX_WATCHER
 from jdp_order_images import _on_global_drop_images, _on_global_row_click, _save_dropped_images
@@ -308,6 +310,101 @@ def build(page_key: str) -> None:
                     button.on('click', lambda k=key: switch(k))
                     nav_buttons[key] = button
 
+                # 游戏一键启动：导航栏按钮，状态实时流转（已就绪 → 启动中… → 游戏中）
+                game_state: dict[str, Any] = {'launching': False, 'running': False,
+                                              'result': None, 'dirty': False}
+
+                async def _pick_game_exe() -> None:
+                    """原生文件选择器手动指定鸣潮引导程序（浏览器预览模式不可用）。"""
+                    window = app.native.main_window
+                    if window is None:
+                        _fast_notify('浏览器预览模式不支持选择文件，请用打包版操作', type='info')
+                        return
+                    try:
+                        import webview
+                        dialog_type = int(getattr(webview.FileDialog, 'OPEN', 10))
+                    except Exception:  # noqa: BLE001
+                        dialog_type = 10
+                    try:
+                        selected = await window.create_file_dialog(
+                            dialog_type,
+                            file_types=('游戏引导程序 (*.exe)', '所有文件 (*.*)'),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        _fast_notify(f'打开文件选择器失败：{exc}', type='negative')
+                        return
+                    if not selected:
+                        return
+                    if save_game_exe(str(selected[0])):
+                        game_state['dirty'] = True
+                        _fast_notify('游戏路径已保存，可直接一键启动', type='positive')
+                    else:
+                        _fast_notify(f'所选文件无效，请选择 {BOOTSTRAP_EXE_NAME}', type='warning')
+
+                def _game_launch_worker() -> None:
+                    ok, msg = launch_game()
+                    if ok:
+                        # 冷启动游戏进程出现可能要十几秒，轮询检测（最多 90 秒）
+                        for _ in range(45):
+                            time.sleep(2)
+                            if is_game_running():
+                                ok, msg = True, '鸣潮已启动'
+                                break
+                        else:
+                            ok, msg = False, ('已发出启动指令，但 90 秒内未检测到游戏进程，'
+                                              '游戏可能已在运行或启动失败')
+                    game_state['launching'] = False
+                    game_state['running'] = ok
+                    game_state['result'] = (ok, msg)
+                    game_state['dirty'] = True
+
+                async def _launch_game_clicked() -> None:
+                    if game_state['launching']:
+                        return
+                    if find_game_exe() is None:
+                        await _pick_game_exe()
+                        return
+                    game_state['launching'] = True
+                    game_state['result'] = None
+                    game_state['dirty'] = True
+                    _render_game_btn()
+                    threading.Thread(target=_game_launch_worker, daemon=True).start()
+
+                game_btn = ui.element('div').classes('no-drag')
+                game_btn.on('click', _launch_game_clicked)
+
+                def _render_game_btn() -> None:
+                    launching, running = game_state['launching'], game_state['running']
+                    game_btn.clear()
+                    with game_btn:
+                        with ui.element('div').classes('nav-btn game-nav-btn'
+                                                       + (' running' if running and not launching else '')):
+                            icon = 'hourglass_top' if launching else \
+                                ('check_circle' if running else 'sports_esports')
+                            label = '启动中…' if launching else ('游戏中' if running else '启动游戏')
+                            ui.icon(icon)
+                            ui.label(label)
+
+                def _game_tick() -> None:
+                    result = game_state['result']
+                    if result is not None:
+                        game_state['result'] = None
+                        _fast_notify(result[1], type='positive' if result[0] else 'warning')
+                        if not result[0] and find_game_exe() is None:
+                            # 路径失效/未配置 → 弹手动选择
+                            ui.timer(0.1, _pick_game_exe, once=True)
+                    if not game_state['launching']:
+                        running = is_game_running()
+                        if running != game_state['running']:
+                            game_state['running'] = running
+                            game_state['dirty'] = True
+                    if game_state.pop('dirty', False):
+                        _render_game_btn()
+
+                game_state['running'] = is_game_running()
+                _render_game_btn()
+                ui.timer(2, _game_tick)
+
             # 右侧工具条：绝对定位到右边，不参与 flex 流，让 nav 不受其挤偏
             with ui.element('div').classes('titlebar-right-tools no-drag'):
                 # 账号胶囊：点击弹下拉 —— 我的（个人信息）/ 纯享模式
@@ -352,6 +449,9 @@ def build(page_key: str) -> None:
                         with ui.menu_item(on_click=open_order_alerts):
                             ui.icon('notifications_active').classes('title-menu-icon')
                             ui.label('订单提醒')
+                        with ui.menu_item(on_click=_pick_game_exe):
+                            ui.icon('sports_esports').classes('title-menu-icon')
+                            ui.label('游戏路径设置')
                         ui.separator()
                         with ui.menu_item(on_click=open_about):
                             ui.icon('help_outline').classes('title-menu-icon')
