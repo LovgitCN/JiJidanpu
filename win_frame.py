@@ -169,6 +169,17 @@ SUBCLASSPROC = ctypes.WINFUNCTYPE(
     ctypes.c_size_t, ctypes.c_ssize_t,  # wParam, lParam
     ctypes.c_size_t, ctypes.c_ssize_t)  # uIdSubclass, dwRefData
 
+# comctl32 句柄 + 64 位参数签名：不设 argtypes 时 ctypes 把参数按 32 位有符号数
+# 处理，lparam/wparam 一大就 OverflowError —— 回调每条消息都炸，消息处理全乱套
+_COMCTL32 = ctypes.WinDLL('comctl32', use_last_error=True) if IS_WINDOWS else None
+if _COMCTL32:
+    _COMCTL32.DefSubclassProc.argtypes = [
+        wintypes.HWND, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    _COMCTL32.DefSubclassProc.restype = ctypes.c_ssize_t
+    _COMCTL32.SetWindowSubclass.argtypes = [
+        wintypes.HWND, SUBCLASSPROC, ctypes.c_uint, ctypes.c_size_t]
+    _COMCTL32.SetWindowSubclass.restype = wintypes.BOOL
+
 _nc_proc_ref = None   # 保持回调引用，被子类化后回调若被 GC 会直接崩进程
 _nc_installed: dict[int, bool] = {}  # hwnd → 已安装（reapply 重复调用只装一次）
 
@@ -234,7 +245,7 @@ def _nc_subclass_proc(hwnd, msg, wparam, lparam, _uid, _ref):  # noqa: ANN001 - 
         hit = _frame_hit_test(hwnd, lparam)
         if hit is not None:
             return hit
-    return ctypes.windll.comctl32.DefSubclassProc(hwnd, msg, wparam, lparam)
+    return _COMCTL32.DefSubclassProc(hwnd, msg, wparam, lparam)
 
 
 def _kill_nonclient_area(hwnd: int, form=None) -> None:
@@ -253,10 +264,9 @@ def _kill_nonclient_area(hwnd: int, form=None) -> None:
         if _nc_installed.get(hwnd):
             return
         try:
-            comctl32 = ctypes.WinDLL('comctl32', use_last_error=True)
             user32 = ctypes.WinDLL('user32', use_last_error=True)
             _nc_proc_ref = SUBCLASSPROC(_nc_subclass_proc)
-            if comctl32.SetWindowSubclass(wintypes.HWND(hwnd), _nc_proc_ref, 1, 0):
+            if _COMCTL32.SetWindowSubclass(wintypes.HWND(hwnd), _nc_proc_ref, 1, 0):
                 _nc_installed[hwnd] = True
                 # 立即按新 NC 区域重排（不加 SWP_FRAMECHANGED 黑带要等窗口变化才消失）
                 user32.SetWindowPos(
