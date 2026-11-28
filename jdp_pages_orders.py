@@ -126,8 +126,14 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 .style('font-size:12px;opacity:.65;margin-top:2px')
             with ui.row().classes('w-full justify-end q-mt-md'):
                 ui.button('取消', on_click=dialog.close).props('flat no-caps')
-                ui.button('确认抢单', icon='bolt', on_click=lambda: (dialog.close(), _run_grab(order_id))) \
+                confirm = ui.button(
+                    '确认抢单', icon='bolt',
+                    on_click=lambda: (dialog.close(), _run_grab(order_id))) \
                     .props('unelevated no-caps color=amber-7 text-color=dark')
+            # 防误点：连点「抢单」的第二下会正好落在弹窗刚弹出的确认按钮上直接成交，
+            # 所以打开后 1.5 秒内禁用确认按钮，误触落空，真实意图再点一次即可
+            confirm.disable()
+            ui.timer(1.5, lambda: confirm.enable(), once=True)
         dialog.open()
 
     # ---------- 数据加载 ----------
