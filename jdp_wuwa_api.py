@@ -1,24 +1,26 @@
-"""库街区（鸣潮）API：用用户粘贴的 token 查询体力/活跃度等今日数据。
+"""库街区（鸣潮）API：登录、查体力/活跃度等今日数据、签到、数据缓存。
 
-接口：POST https://api.kurobbs.com/gamer/widget/game3/getData（APP 桌面小组件数据）
+数据接口：POST https://api.kurobbs.com/gamer/widget/game3/getData（APP 桌面小组件数据）
 不携带 roleId/serverId 时返回用户在库街区绑定的默认角色。
-token 来自库街区 APP 抓包（JWT，被顶号或登录才会失效）。
+签到接口：POST https://api.kurobbs.com/encourage/signIn/v2（需角色三件套）。
+token 来自手机验证码登录（JWT，被顶号或重新登录才会失效）。
 """
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from typing import Any
 
 import requests
 
-from jdp_common import SETTINGS, save_settings
+from jdp_common import BASE_DIR, SETTINGS, read_json, save_settings
 
 API_URL = 'https://api.kurobbs.com/gamer/widget/game3/getData'
 SMS_URL = 'https://api.kurobbs.com/user/getSmsCode'
 LOGIN_URL = 'https://api.kurobbs.com/user/sdkLogin'
-SIGNIN_URL = 'https://api.kurobbs.com/user/signIn'
+SIGNIN_URL = 'https://api.kurobbs.com/encourage/signIn/v2'
 TIMEOUT = 10
 
 
@@ -174,6 +176,9 @@ def fetch_widget(token: str) -> dict[str, Any]:
     return {
         'role': str(data.get('roleName') or '-'),
         'server': str(data.get('serverName') or ''),
+        'role_id': str(data.get('roleId') or ''),
+        'user_id': str(data.get('userId') or ''),
+        'server_id': str(data.get('serverId') or ''),
         'sign_in': bool(data.get('hasSignIn')),
         'energy': _bar('energyData'),        # 结晶波片（体力）
         'store': _bar('storeEnergyData'),    # 结晶单质
@@ -183,13 +188,21 @@ def fetch_widget(token: str) -> dict[str, Any]:
     }
 
 
-def sign_in(token: str) -> dict[str, Any]:
-    """库街区社区签到（每日奖励）。返回 {msg, days, rewards}，失败抛 WuwaError。"""
+def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
+    """库街区游戏签到（/encourage/signIn/v2，库街区 APP「每日签到」同款）。
+
+    需要 widget 数据里的角色三件套（roleId/serverId/userId）。返回 {msg, rewards}。
+    """
     if not token:
         raise WuwaError('未配置库街区 token')
+    if not (role_id and server_id and user_id):
+        raise WuwaError('缺少角色信息，请先刷新数据再签到')
+    month = time.strftime('%m')
     try:
-        resp = requests.post(SIGNIN_URL, headers=_headers(token),
-                             data={'gameId': 3}, timeout=TIMEOUT)
+        resp = requests.post(SIGNIN_URL, headers=_headers(token), timeout=TIMEOUT,
+                             data={'gameId': 3, 'serverId': server_id,
+                                   'roleId': role_id, 'userId': user_id,
+                                   'reqMonth': month})
         resp.raise_for_status()
         payload = resp.json()
     except requests.RequestException as exc:
@@ -201,19 +214,69 @@ def sign_in(token: str) -> dict[str, Any]:
     if code == 220:
         raise WuwaError('token 已失效，请重新登录该账号')
     if code == 1511:
-        return {'msg': '今日已签到', 'days': 0, 'rewards': []}
-    if code != 200:
+        return {'msg': '今日已签到', 'rewards': []}
+    if code not in (0, 200):
         raise WuwaError(f'签到失败：{payload.get("msg") or code}')
 
     result = payload.get('data') if isinstance(payload.get('data'), dict) else {}
     rewards = []
-    for item in (result.get('gainVoList') or []):
+    for item in (result.get('goodsList') or result.get('gainVoList') or []):
         if isinstance(item, dict):
-            name = str(item.get('rewardName') or item.get('name') or '奖励')
+            name = str(item.get('goodsName') or item.get('rewardName')
+                       or item.get('name') or '奖励')
             count = item.get('count') or item.get('num') or 1
             rewards.append(f'{name}×{count}')
-    return {'msg': '签到成功', 'days': int(result.get('continueDays') or 0),
-            'rewards': rewards}
+    return {'msg': '签到成功', 'rewards': rewards}
+
+
+# --------------------------------------------------------------------------- #
+# 数据缓存：每次查询先读 wuwa_cache.json，点刷新才真正发请求并更新缓存
+# --------------------------------------------------------------------------- #
+CACHE_FILE = BASE_DIR / 'wuwa_cache.json'
+
+
+def _cache_key(token: str) -> str:
+    import hashlib  # noqa: PLC0415
+    return hashlib.sha1(token.encode()).hexdigest()[:16]
+
+
+def read_cache(token: str) -> dict[str, Any] | None:
+    """读某账号的缓存数据（无/损坏返回 None）。"""
+    cache = read_json(CACHE_FILE)
+    entry = cache.get(_cache_key(token)) if isinstance(cache, dict) else None
+    return entry if isinstance(entry, dict) and entry.get('data') else None
+
+
+def write_cache(token: str, data: dict[str, Any]) -> None:
+    """把一次成功的实时查询写进缓存文件（按 token 哈希分账号）。"""
+    try:
+        cache = read_json(CACHE_FILE)
+        if not isinstance(cache, dict):
+            cache = {}
+        cache[_cache_key(token)] = {'data': data, 'saved_at': int(time.time())}
+        CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+    except (OSError, ValueError):
+        pass  # 缓存写失败不影响主流程
+
+
+def get_widget_cached(token: str) -> dict[str, Any] | None:
+    """缓存优先查询：有缓存返回（标 cached=True），无缓存才发请求并写缓存。"""
+    cached = read_cache(token)
+    if cached:
+        data = dict(cached['data'])
+        data['cached'] = True
+        data['cached_at'] = cached.get('saved_at') or 0
+        return data
+    data = fetch_widget(token)
+    write_cache(token, data)
+    return data
+
+
+def refresh_widget(token: str) -> dict[str, Any]:
+    """强制实时查询并更新缓存（刷新按钮）。"""
+    data = fetch_widget(token)
+    write_cache(token, data)
+    return data
 
 
 # --------------------------------------------------------------------------- #

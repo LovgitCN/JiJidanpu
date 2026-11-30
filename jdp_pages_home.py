@@ -31,7 +31,7 @@ from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
-from jdp_wuwa_api import WuwaError, fetch_widget, save_account, switch_account
+from jdp_wuwa_api import WuwaError, get_widget_cached, refresh_widget, save_account, switch_account
 from jdp_wuwa_login import open_login_dialog
 
 
@@ -247,6 +247,9 @@ def render_home(ctx: dict[str, Any]) -> None:
                     with wuwa_title:
                         card_head('鸣潮今日', 'sports_esports', '未登录')
                     ui.element('div').classes('spacer')
+                    ui.button(icon='refresh', on_click=lambda: _fetch_wuwa(force=True)) \
+                        .props('flat dense no-caps size=sm').classes('btn-ghost') \
+                        .tooltip('刷新（更新缓存文件）')
                     ui.button(icon='dashboard', on_click=lambda: ctx['switch']('wuwa')) \
                         .props('flat dense no-caps size=sm').classes('btn-ghost') \
                         .tooltip('打开鸣潮页（多账号 / 签到 / 全部数据）')
@@ -307,19 +310,23 @@ def render_home(ctx: dict[str, Any]) -> None:
                             if err:  # 上次刷新失败但仍展示旧数据
                                 ui.label(f'刷新失败：{err}').classes('list-sub') \
                                     .style('color:var(--pill-danger);padding:4px 8px')
-                    # 标题：角色名 / 签到状态 / 错误摘要
+                    # 标题：角色名 / 签到状态 / 缓存时间
                     wuwa_title.clear()
                     with wuwa_title:
                         if data:
-                            card_head('鸣潮今日', 'sports_esports',
-                                      f'{data["role"]} · '
-                                      + ('已签到' if data['sign_in'] else '今日未签到'))
+                            sub = data['role']
+                            if data.get('cached'):
+                                ts = data.get('cached_at') or data.get('fetch_time') or 0
+                                sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
+                            sub += ' · ' + ('已签到' if data['sign_in'] else '今日未签到')
+                            card_head('鸣潮今日', 'sports_esports', sub)
                         elif err:
                             card_head('鸣潮今日', 'sports_esports', err[:18])
                         else:
                             card_head('鸣潮今日', 'sports_esports', '未登录')
 
-                def _fetch_wuwa() -> None:
+                def _fetch_wuwa(force: bool = False) -> None:
+                    """缓存优先查询：读缓存文件显示，点刷新按钮才发请求更新缓存。"""
                     token = str(SETTINGS.get('wuwa_token') or '')
                     if not token:
                         wuwa_state['data'], wuwa_state['err'] = None, ''
@@ -329,7 +336,8 @@ def render_home(ctx: dict[str, Any]) -> None:
 
                     def _work() -> None:
                         try:
-                            result['data'] = fetch_widget(token)
+                            result['data'] = refresh_widget(token) if force \
+                                else get_widget_cached(token)
                         except WuwaError as exc:
                             result['err'] = str(exc)
                         except Exception as exc:  # noqa: BLE001 - 兜底不让线程崩
@@ -347,7 +355,14 @@ def render_home(ctx: dict[str, Any]) -> None:
                     ui.timer(0.8, _apply, once=True)
 
                 _fetch_wuwa()
-                ui.timer(60, _fetch_wuwa)  # 每分钟刷新（含倒计时推进）
+
+                def _redraw() -> None:
+                    """倒计时随时间推进：只用缓存数据重绘，不发网络请求。"""
+                    if wuwa_state['data']:
+                        wuwa_state['snap'] = None
+                        _render_wuwa()
+
+                ui.timer(60, _redraw)
 
             # 登录弹窗（卡片右上角齿轮打开）：手机号 + 验证码登录库街区
             def open_wuwa_login() -> None:

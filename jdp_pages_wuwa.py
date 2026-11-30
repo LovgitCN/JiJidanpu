@@ -17,8 +17,10 @@ from jdp_notify import _fast_notify
 from jdp_widgets import card_head, empty_state
 from jdp_wuwa_api import (
     WuwaError,
-    fetch_widget,
     get_accounts,
+    get_widget_cached,
+    read_cache,
+    refresh_widget,
     remove_account,
     save_account,
     sign_in,
@@ -217,16 +219,30 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 _fast_notify(f'{name} 签到失败：{err}', type='negative')
             else:
                 res = result
-                extra = f'（连签 {res["days"]} 天）' if res.get('days') else ''
+                extra = ''
                 if res['rewards']:
-                    extra += ' ' + '、'.join(res['rewards'][:3])
+                    extra = ' ' + '、'.join(res['rewards'][:3])
                 state['signin'][token] = res['msg'] + extra if res['msg'] == '签到成功' \
                     else '已签到'
                 _fast_notify(f'{name} {res["msg"]}{extra}', type='positive')
+            # 签到状态变了 → 刷新该账号缓存；若是当前账号顺带刷新页面数据
+            threading.Thread(
+                target=lambda: refresh_widget(token), daemon=True).start()
+            if token == str(SETTINGS.get('wuwa_token') or ''):
+                state['data'], state['err'], state['snap'] = None, '', None
+                _fetch_data(force=True)
             _refresh_signin_rows()
-            _fetch_data(force=True)  # 签到状态变化 → 刷新当前账号数据
 
-        _bg_run(lambda: sign_in(token), _apply)
+        def _do_sign() -> Any:
+            # 角色三件套从缓存取，没有先实时查一次（签到参数必需）
+            d = (read_cache(token) or {}).get('data') or {}
+            rid, sid, uid = d.get('role_id'), d.get('server_id'), d.get('user_id')
+            if not (rid and sid and uid):
+                d = refresh_widget(token)
+                rid, sid, uid = d['role_id'], d['server_id'], d['user_id']
+            return sign_in(token, rid, sid, uid)
+
+        _bg_run(_do_sign, _apply)
 
     def _sign_all() -> None:
         accs = get_accounts()
@@ -238,7 +254,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 _sign_one(acc['token'], index)
 
     # ------------------------------------------------------------------ #
-    # 今日数据卡（当前账号，九项数据条 + 体力倒计时）
+    # 今日数据卡（当前账号，九项数据两排网格 + 体力倒计时）
     # ------------------------------------------------------------------ #
     with ui.element('div').classes('card'):
         data_head = ui.element('div').classes('card-head')
@@ -248,8 +264,11 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 card_head('今日数据', 'monitoring', '当前账号')
             ui.element('div').classes('spacer')
             ui.button(icon='refresh', on_click=lambda: _fetch_data(force=True)) \
-                .props('flat dense no-caps size=sm').classes('btn-ghost')
-        data_box = ui.element('div').classes('list')
+                .props('flat dense no-caps size=sm').classes('btn-ghost') \
+                .tooltip('刷新（更新缓存文件）')
+        data_box = ui.element('div').style(
+            'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
+            'padding:10px 12px')
 
     def _fetch_data(force: bool = False) -> None:
         token = str(SETTINGS.get('wuwa_token') or '')
@@ -257,8 +276,6 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             state['data'], state['err'] = None, ''
             _render_data()
             return
-        if not force and state['data'] and time.time() - state['data'].get('fetch_time', 0) < 30:
-            return  # 30 秒内已有数据，避免重复请求（定时器+签到后都会调）
 
         def _apply(result: Any, err: str) -> None:
             state['data'] = result
@@ -275,7 +292,9 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 _refresh_signin_rows()
             _render_data()
 
-        _bg_run(lambda: fetch_widget(token), _apply)
+        # 缓存优先：force=False 先读缓存文件（没有才请求）；刷新按钮强制实时
+        _bg_run(lambda: refresh_widget(token) if force else get_widget_cached(token),
+                _apply)
 
     def _render_data() -> None:
         data = state['data']
@@ -287,9 +306,12 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         data_title.clear()
         with data_title:
             if data:
-                card_head('今日数据', 'monitoring',
-                          f'{data["role"]}'
-                          + (' · 已签到' if data['sign_in'] else ' · 未签到'))
+                sub = data['role']
+                if data.get('cached'):
+                    ts = data.get('cached_at') or data.get('fetch_time') or 0
+                    sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
+                sub += ' · 已签到' if data['sign_in'] else ' · 未签到'
+                card_head('今日数据', 'monitoring', sub)
             elif err:
                 card_head('今日数据', 'monitoring', err[:18])
             else:
@@ -309,17 +331,29 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 ratio = min(bar['cur'] / bar['total'], 1.0) if bar['total'] else 0.0
                 tail = _fmt_full(bar['refresh'], bar['cur'], bar['total']) \
                     if bar['refresh'] else ''
-                with ui.element('div').classes('list-item').style('align-items:center'):
-                    with ui.element('div').style('flex:0 0 150px;min-width:150px'):
-                        ui.label(bar['name']).classes('list-title')
-                        if tail:
-                            ui.label(tail).classes('list-sub')
+                with ui.element('div') \
+                        .style('background:var(--soft);border-radius:10px;'
+                               'padding:10px 12px'):
+                    with ui.element('div').style('display:flex;align-items:baseline;'
+                                                 'justify-content:space-between'):
+                        ui.label(bar['name']).style(
+                            'font-size:13px;font-weight:600;color:var(--item)')
+                        ui.label(f'{bar["cur"]} / {bar["total"]}') \
+                            .style('font-size:12px;opacity:.75')
                     ui.linear_progress(value=ratio, show_value=False) \
-                        .style('flex:1 1 120px;height:8px;border-radius:6px;overflow:hidden')
-                    ui.label(f'{bar["cur"]} / {bar["total"]}') \
-                        .style('flex:0 0 96px;text-align:right;font-size:13px;opacity:.85')
+                        .style('width:100%;height:6px;border-radius:4px;'
+                               'margin-top:7px;overflow:hidden')
+                    if tail:
+                        ui.label(tail).style('font-size:11px;opacity:.6;margin-top:5px')
 
     _refresh_signin_rows()
     _fetch_data()
-    ui.timer(60, _fetch_data)   # 每分钟刷新（体力倒计时随数据更新推进）
+
+    def _redraw() -> None:
+        """倒计时随时间推进：只用缓存数据重绘，不发网络请求。"""
+        if state['data'] and state['data'].get('cached'):
+            state['snap'] = None
+            _render_data()
+
+    ui.timer(60, _redraw)
     ui.timer(0.5, _poll_pending)  # 常驻轮询：后台任务结果回 UI 线程（构建时创建）
