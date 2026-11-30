@@ -18,6 +18,7 @@ from jdp_common import SETTINGS, save_settings
 API_URL = 'https://api.kurobbs.com/gamer/widget/game3/getData'
 SMS_URL = 'https://api.kurobbs.com/user/getSmsCode'
 LOGIN_URL = 'https://api.kurobbs.com/user/sdkLogin'
+SIGNIN_URL = 'https://api.kurobbs.com/user/signIn'
 TIMEOUT = 10
 
 
@@ -150,6 +151,26 @@ def fetch_widget(token: str) -> dict[str, Any]:
             'refresh': refresh,  # 回满十位时间戳，0 = 无
         }
 
+    # 九项今日数据（今日数据页展示）：体力/单质/活跃/战歌/千道门扉/深塔/冥歌海墟/电台等
+    bars: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    candidates: list[Any] = [data.get(k) for k in
+                             ('energyData', 'storeEnergyData', 'livenessData',
+                              'weeklyData', 'weeklyRougeData', 'towerData',
+                              'slashTowerData')] + list(data.get('battlePassData') or [])
+    for raw in candidates:
+        if not isinstance(raw, dict) or not raw.get('name'):
+            continue
+        name = str(raw.get('name'))
+        if name in seen:
+            continue
+        seen.add(name)
+        bars.append({'name': name,
+                     'cur': int(raw.get('cur') or 0),
+                     'total': int(raw.get('total') or 0),
+                     'refresh': int(raw.get('refreshTimeStamp') or 0),
+                     'expire': int(raw.get('expireTimeStamp') or 0)})
+
     return {
         'role': str(data.get('roleName') or '-'),
         'server': str(data.get('serverName') or ''),
@@ -157,5 +178,87 @@ def fetch_widget(token: str) -> dict[str, Any]:
         'energy': _bar('energyData'),        # 结晶波片（体力）
         'store': _bar('storeEnergyData'),    # 结晶单质
         'liveness': _bar('livenessData'),    # 每日活跃度（日常）
+        'bars': bars,                        # 全部数据条（今日数据页）
         'fetch_time': int(time.time()),
     }
+
+
+def sign_in(token: str) -> dict[str, Any]:
+    """库街区社区签到（每日奖励）。返回 {msg, days, rewards}，失败抛 WuwaError。"""
+    if not token:
+        raise WuwaError('未配置库街区 token')
+    try:
+        resp = requests.post(SIGNIN_URL, headers=_headers(token),
+                             data={'gameId': 3}, timeout=TIMEOUT)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        raise WuwaError(f'网络请求失败：{exc}') from exc
+    except ValueError as exc:
+        raise WuwaError(f'返回内容不是 JSON：{resp.text[:120]}') from exc
+
+    code = payload.get('code')
+    if code == 220:
+        raise WuwaError('token 已失效，请重新登录该账号')
+    if code == 1511:
+        return {'msg': '今日已签到', 'days': 0, 'rewards': []}
+    if code != 200:
+        raise WuwaError(f'签到失败：{payload.get("msg") or code}')
+
+    result = payload.get('data') if isinstance(payload.get('data'), dict) else {}
+    rewards = []
+    for item in (result.get('gainVoList') or []):
+        if isinstance(item, dict):
+            name = str(item.get('rewardName') or item.get('name') or '奖励')
+            count = item.get('count') or item.get('num') or 1
+            rewards.append(f'{name}×{count}')
+    return {'msg': '签到成功', 'days': int(result.get('continueDays') or 0),
+            'rewards': rewards}
+
+
+# --------------------------------------------------------------------------- #
+# 多账号：SETTINGS['wuwa_accounts'] = [{name, token}]，wuwa_token = 当前账号
+# --------------------------------------------------------------------------- #
+def get_accounts() -> list[dict[str, str]]:
+    """读取账号列表；旧版只有一个 wuwa_token 时自动迁入。"""
+    accs = [a for a in (SETTINGS.get('wuwa_accounts') or [])
+            if isinstance(a, dict) and a.get('token')]
+    if not accs:
+        token = str(SETTINGS.get('wuwa_token') or '')
+        if token:
+            accs = [{'name': '', 'token': token}]
+    return [{'name': str(a.get('name') or ''), 'token': str(a['token'])} for a in accs]
+
+
+def set_accounts(accs: list[dict[str, str]]) -> None:
+    SETTINGS['wuwa_accounts'] = list(accs)
+    save_settings()
+
+
+def switch_account(token: str) -> None:
+    """切换当前账号（首页卡片/今日数据用 wuwa_token）。"""
+    SETTINGS['wuwa_token'] = token
+    save_settings()
+
+
+def remove_account(token: str) -> list[dict[str, str]]:
+    """删除账号；若删的是当前账号，当前身份自动切到剩余第一个（没有则清空）。"""
+    accs = [a for a in get_accounts() if a['token'] != token]
+    set_accounts(accs)
+    if str(SETTINGS.get('wuwa_token') or '') == token:
+        SETTINGS['wuwa_token'] = accs[0]['token'] if accs else ''
+        save_settings()
+    return accs
+
+
+def save_account(token: str, name: str = '') -> None:
+    """添加账号（已存在则更新名字）。登录成功后调用。"""
+    accs = get_accounts()
+    for a in accs:
+        if a['token'] == token:
+            if name:
+                a['name'] = name
+            set_accounts(accs)
+            return
+    accs.append({'name': name, 'token': token})
+    set_accounts(accs)

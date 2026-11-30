@@ -260,6 +260,7 @@ NAV_ITEMS = [
     ('home', '首页', 'space_dashboard'),
     ('orders', '订单管理', 'receipt_long'),
     ('private', '私单', 'folder_special'),
+    ('wuwa', '鸣潮', 'sports_esports'),
     # 「我的」页与全部设置都从标题栏账号胶囊下拉进入，不再占导航栏
 ]
 
@@ -292,9 +293,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'wx_keywords': '',             # 消息关键字（任一命中，空 = 不限）
     'wx_min_price': '',            # 最低价格（消息里 80米/¥160 等，空 = 不限）
     'game_exe': '',                # 鸣潮引导程序路径（导航栏游戏启动按钮，自动查找后缓存）
-    # 库街区（鸣潮）token：粘贴后首页「鸣潮今日」卡片显示体力/活跃度等
+    # 库街区（鸣潮）token：登录后首页「鸣潮今日」卡片显示体力/活跃度等
     'wuwa_token': '',
     'wuwa_devcode': '',            # 库街区请求设备标识（首次使用自动生成）
+    'wuwa_accounts': [],           # 多账号：[{name, token}]，wuwa_token 为当前选中账号
 }
 
 # 大厅提醒-游戏下拉选项（与网站 gameName 做包含匹配）

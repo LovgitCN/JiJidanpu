@@ -63,6 +63,7 @@ from jdp_pages_me import render_me
 from jdp_pages_orders import render_orders
 from jdp_pages_private import render_private
 from jdp_pages_settings import build_background_settings, build_order_alerts, build_visual_tweaks
+from jdp_pages_wuwa import render_wuwa
 from jdp_pollers import HALL_POLLER, MY_ORDER_POLLER
 from jdp_site import _abs_img_url, fetch_remote_pic_entries
 from jdp_styles import CSS
@@ -147,6 +148,7 @@ RENDERERS = {
     'home': render_home,
     'orders': render_orders,
     'private': render_private,
+    'wuwa': render_wuwa,
     'me': render_me,
 }
 

@@ -1,0 +1,322 @@
+"""集鸡蛋铺接单助手 · 鸣潮页：库街区多账号管理、每日签到、今日数据。
+
+账号列表存 SETTINGS['wuwa_accounts']（[{name, token}]），wuwa_token 为当前账号；
+首页「鸣潮今日」卡片显示当前账号的体力/活跃度，本页管理账号并展示全部九项数据。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+
+from nicegui import ui
+
+from jdp_common import SETTINGS, save_settings
+from jdp_notify import _fast_notify
+from jdp_widgets import card_head, empty_state
+from jdp_wuwa_api import (
+    WuwaError,
+    fetch_widget,
+    get_accounts,
+    remove_account,
+    save_account,
+    sign_in,
+    switch_account,
+)
+from jdp_wuwa_login import open_login_dialog
+
+
+def _fmt_full(ts: int, cur: int = 0, total: int = 0) -> str:
+    """回满时间戳 → 「x小时y分后满」；已满/时间戳无效返回相应文案。"""
+    if not ts:
+        return ''
+    if total and cur >= total:
+        return '已回满'
+    left = ts - int(time.time())
+    if left <= 0:
+        return ''  # 时间戳已过期且未满（电台等无意义的 refresh）不显示
+    h, m = left // 3600, (left % 3600) // 60
+    return f'{h}小时{m:02d}分后满' if h else f'{m}分钟后满'
+
+
+def render_wuwa(ctx: dict[str, Any]) -> None:
+    state: dict[str, Any] = {
+        'data': None,        # 当前账号 widget 数据
+        'err': '',
+        'snap': None,
+        'signin': {},        # token → 签到状态文案（初始按登录态判定）
+        'accounts': [],
+    }
+
+    def _acc_label(acc: dict[str, str], index: int) -> str:
+        return acc['name'] or f'账号{index + 1}'
+
+    # ------------------------------------------------------------------ #
+    # 账号管理卡
+    # ------------------------------------------------------------------ #
+    acc_head = ui.element('div').classes('card-head')
+    with acc_head:
+        acc_title = ui.element('div')
+        with acc_title:
+            card_head('账号管理', 'manage_accounts', '0 个账号')
+        ui.element('div').classes('spacer')
+    acc_box = ui.element('div').classes('list')
+
+    def _refresh_accounts() -> None:
+        accs = get_accounts()
+        state['accounts'] = accs
+        acc_title.clear()
+        with acc_title:
+            card_head('账号管理', 'manage_accounts', f'{len(accs)} 个账号')
+        acc_box.clear()
+        with acc_box:
+            if not accs:
+                empty_state('还没有库街区账号，点右上角「添加账号」', 'person_add')
+                return
+            active = str(SETTINGS.get('wuwa_token') or '')
+            for index, acc in enumerate(accs):
+                is_active = acc['token'] == active
+                with ui.element('div').classes('list-item'):
+                    ui.icon('person' if is_active else 'person_outline') \
+                        .style('font-size:18px;opacity:.8')
+                    with ui.element('div').classes('list-main'):
+                        ui.label(_acc_label(acc, index)).classes('list-title')
+                        ui.label('token 尾号 …' + acc['token'][-6:]) \
+                            .classes('list-sub')
+                    if is_active:
+                        ui.label('当前').classes('list-tag')
+                        ui.button(icon='delete', on_click=lambda t=acc['token']: _delete(t)) \
+                            .props('flat dense size=sm no-caps').classes('btn-ghost') \
+                            .tooltip('删除账号')
+                    else:
+                        ui.button('切换', on_click=lambda t=acc['token']: _switch(t)) \
+                            .props('flat dense no-caps').classes('btn-ghost')
+                        ui.button(icon='delete', on_click=lambda t=acc['token']: _delete(t)) \
+                            .props('flat dense size=sm no-caps').classes('btn-ghost') \
+                            .tooltip('删除账号')
+
+    def _switch(token: str) -> None:
+        switch_account(token)
+        state['data'], state['err'], state['snap'] = None, '', None
+        _refresh_accounts()
+        _refresh_signin_rows()
+        _fetch_data()
+        _fast_notify('已切换当前账号', type='info')
+
+    def _delete(token: str) -> None:
+        remove_account(token)
+        state['data'], state['err'], state['snap'] = None, '', None
+        state['signin'].pop(token, None)
+        _refresh_accounts()
+        _refresh_signin_rows()
+        _fetch_data()
+        _fast_notify('账号已删除', type='info')
+
+    def _add_account() -> None:
+        open_login_dialog(on_success=_on_login_success)
+
+    def _on_login_success(token: str, name: str) -> None:
+        """登录成功：保存账号并设为当前（会被调用两次补角色名，均幂等）。"""
+        save_account(token, name)
+        switch_account(token)
+        state['data'], state['err'], state['snap'] = None, '', None
+        _refresh_accounts()
+        _refresh_signin_rows()
+        _fetch_data()
+
+    _add_btn = ui.button(icon='person_add', on_click=_add_account) \
+        .props('flat dense no-caps size=sm').classes('btn-ghost')
+    _add_btn.tooltip('添加账号（手机验证码登录）')
+    _add_btn.move(acc_head)  # 挂到账号管理卡头部右上角
+    _refresh_accounts()
+
+    # ------------------------------------------------------------------ #
+    # 每日签到卡
+    # ------------------------------------------------------------------ #
+    with ui.element('div').classes('card'):
+        signin_head = ui.element('div').classes('card-head')
+        with signin_head:
+            signin_title = ui.element('div')
+            with signin_title:
+                card_head('每日签到', 'task_alt', '库街区社区签到')
+            ui.element('div').classes('spacer')
+            ui.button('一键全部签到', icon='done_all', on_click=lambda: _sign_all()) \
+                .props('flat dense no-caps').classes('btn-ghost')
+        signin_box = ui.element('div').classes('list')
+
+    def _signin_label(token: str) -> str:
+        return str(state['signin'].get(token) or '…')
+
+    def _refresh_signin_rows() -> None:
+        accs = get_accounts()
+        signin_title.clear()
+        with signin_title:
+            signed = sum(1 for a in accs if state['signin'].get(a['token']) == '已签到')
+            card_head('每日签到', 'task_alt',
+                      f'{signed}/{len(accs)} 已签到' if accs else '暂无账号')
+        signin_box.clear()
+        with signin_box:
+            if not accs:
+                empty_state('添加账号后可一键签到', 'task_alt')
+                return
+            for index, acc in enumerate(accs):
+                text = _signin_label(acc['token'])
+                done = text == '已签到'
+                with ui.element('div').classes('list-item'):
+                    ui.icon('check_circle' if done else 'radio_button_unchecked') \
+                        .style('font-size:18px;opacity:.8;'
+                               + ('color:var(--pill-ok)' if done else ''))
+                    with ui.element('div').classes('list-main'):
+                        ui.label(_acc_label(acc, index)).classes('list-title')
+                        ui.label(text).classes('list-sub')
+                    ui.button('签到', on_click=lambda t=acc['token'], n=index: _sign_one(t, n)) \
+                        .props('flat dense no-caps').classes('btn-ghost') \
+                        .props('disabled' if done else '')
+
+    def _sign_one(token: str, index: int) -> None:
+        state['signin'][token] = '签到中…'
+        _refresh_signin_rows()
+        result: dict[str, Any] = {}
+
+        def _work() -> None:
+            try:
+                result['res'] = sign_in(token)
+            except WuwaError as exc:
+                result['err'] = str(exc)
+            except Exception as exc:  # noqa: BLE001
+                result['err'] = f'未知错误：{exc}'
+
+        threading.Thread(target=_work, daemon=True).start()
+
+        def _apply() -> None:
+            if not result:
+                ui.timer(0.6, _apply, once=True)
+                return
+            accs = get_accounts()
+            name = next((_acc_label(a, i) for i, a in enumerate(accs)
+                         if a['token'] == token), '账号')
+            if 'err' in result:
+                state['signin'][token] = f'失败：{result["err"]}'
+                _fast_notify(f'{name} 签到失败：{result["err"]}', type='negative')
+            else:
+                res = result['res']
+                extra = f'（连签 {res["days"]} 天）' if res.get('days') else ''
+                if res['rewards']:
+                    extra += ' ' + '、'.join(res['rewards'][:3])
+                state['signin'][token] = res['msg'] + extra if res['msg'] == '签到成功' \
+                    else '已签到'
+                _fast_notify(f'{name} {res["msg"]}{extra}', type='positive')
+            _refresh_signin_rows()
+            state['data'], state['err'], state['snap'] = None, '', None
+            _fetch_data()  # 签到状态变化 → 刷新当前账号数据
+
+        ui.timer(0.6, _apply, once=True)
+
+    def _sign_all() -> None:
+        accs = get_accounts()
+        if not accs:
+            _fast_notify('还没有账号，请先添加账号', type='warning')
+            return
+        for index, acc in enumerate(accs):
+            if state['signin'].get(acc['token']) != '已签到':
+                _sign_one(acc['token'], index)
+
+    # ------------------------------------------------------------------ #
+    # 今日数据卡（当前账号，九项数据条 + 体力倒计时）
+    # ------------------------------------------------------------------ #
+    with ui.element('div').classes('card'):
+        data_head = ui.element('div').classes('card-head')
+        with data_head:
+            data_title = ui.element('div')
+            with data_title:
+                card_head('今日数据', 'monitoring', '当前账号')
+            ui.element('div').classes('spacer')
+            ui.button(icon='refresh', on_click=lambda: _fetch_data(force=True)) \
+                .props('flat dense no-caps size=sm').classes('btn-ghost')
+        data_box = ui.element('div').classes('list')
+
+    def _fetch_data(force: bool = False) -> None:
+        token = str(SETTINGS.get('wuwa_token') or '')
+        if not token:
+            state['data'], state['err'] = None, ''
+            _render_data()
+            return
+        if not force and state['data'] and time.time() - state['data'].get('fetch_time', 0) < 30:
+            return  # 30 秒内已有数据，避免重复请求（定时器+签到后都会调）
+        result: dict[str, Any] = {}
+
+        def _work() -> None:
+            try:
+                result['data'] = fetch_widget(token)
+            except WuwaError as exc:
+                result['err'] = str(exc)
+            except Exception as exc:  # noqa: BLE001
+                result['err'] = f'未知错误：{exc}'
+
+        threading.Thread(target=_work, daemon=True).start()
+
+        def _apply() -> None:
+            if not result:
+                ui.timer(0.8, _apply, once=True)
+                return
+            state['data'] = result.get('data')
+            state['err'] = str(result.get('err') or '')
+            # 顺手更新签到状态（widget 里有 hasSignIn）
+            if state['data']:
+                for acc in state['accounts']:
+                    if acc['token'] == token:
+                        state['signin'].setdefault(
+                            token, '已签到' if state['data']['sign_in'] else '未签到')
+                _refresh_signin_rows()
+            _render_data()
+
+        ui.timer(0.8, _apply, once=True)
+
+    def _render_data() -> None:
+        data = state['data']
+        err = state['err']
+        snap = repr((data, err))
+        if snap == state['snap']:
+            return
+        state['snap'] = snap
+        data_title.clear()
+        with data_title:
+            if data:
+                card_head('今日数据', 'monitoring',
+                          f'{data["role"]}'
+                          + (' · 已签到' if data['sign_in'] else ' · 未签到'))
+            elif err:
+                card_head('今日数据', 'monitoring', err[:18])
+            else:
+                card_head('今日数据', 'monitoring', '未登录')
+        data_box.clear()
+        with data_box:
+            token = str(SETTINGS.get('wuwa_token') or '')
+            if not token and not data:
+                empty_state('添加账号后显示体力/日常/深塔等全部数据', 'monitoring')
+                return
+            if err and not data:
+                empty_state(err, 'error')
+                return
+            if not data:
+                return
+            for bar in data['bars']:
+                ratio = min(bar['cur'] / bar['total'], 1.0) if bar['total'] else 0.0
+                tail = _fmt_full(bar['refresh'], bar['cur'], bar['total']) \
+                    if bar['refresh'] else ''
+                with ui.element('div').classes('list-item') \
+                        .style('flex-wrap:wrap;row-gap:4px'):
+                    with ui.element('div').classes('list-main') \
+                            .style('flex:1 1 140px;min-width:140px'):
+                        ui.label(bar['name']).classes('list-title')
+                        if tail:
+                            ui.label(tail).classes('list-sub')
+                    ui.linear_progress(value=ratio) \
+                        .props('rounded color=primary') \
+                        .classes('w-40').style('flex:0 0 160px')
+                    ui.label(f'{bar["cur"]} / {bar["total"]}').classes('list-tag')
+
+    _refresh_signin_rows()
+    _fetch_data()
+    ui.timer(60, _fetch_data)  # 每分钟刷新（体力倒计时随数据更新推进）
