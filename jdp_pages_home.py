@@ -260,8 +260,9 @@ def render_home(ctx: dict[str, Any]) -> None:
                     wuwa_refresh = {'until': 0.0}
                     wuwa_refresh_btn = ui.button(
                         icon='refresh', on_click=lambda: _refresh_wuwa()) \
-                        .props('flat dense no-caps size=sm').classes('btn-ghost') \
-                        .tooltip('刷新（更新缓存文件）')
+                        .props('flat dense no-caps size=sm').classes('btn-ghost')
+                    # tooltip 只创建一次，冷却期改文本（重复 .tooltip() 会叠加气泡）
+                    wuwa_refresh_tip = wuwa_refresh_btn.tooltip('刷新（更新缓存文件）')
                     # 切换账号：下拉列出所有库街区账号，点选即切换（读缓存刷新卡片）
                     with ui.button(icon='swap_horiz',
                                    on_click=lambda: None) \
@@ -335,10 +336,11 @@ def render_home(ctx: dict[str, Any]) -> None:
                     def _cd_tick() -> None:
                         left = wuwa_refresh['until'] - time.time()
                         if left > 0:
-                            wuwa_refresh_btn.disable().tooltip(
-                                f'冷却中（{int(left) + 1}s）')
+                            wuwa_refresh_btn.disable()
+                            wuwa_refresh_tip.text = f'冷却中（{int(left) + 1}s）'
                         else:
                             wuwa_refresh_btn.enable()
+                            wuwa_refresh_tip.text = '刷新（更新缓存文件）'
                 ui.timer(1, _cd_tick)
                 wuwa_box = ui.element('div').classes('list')
 
@@ -437,6 +439,12 @@ def render_home(ctx: dict[str, Any]) -> None:
                         wuwa_state['data'] = result.get('data')
                         wuwa_state['err'] = str(result.get('err') or '')
                         _render_wuwa()
+                        if force:  # 手动刷新给出结果反馈
+                            if wuwa_state['err']:
+                                _fast_notify(f'刷新失败：{wuwa_state["err"]}',
+                                             type='negative')
+                            else:
+                                _fast_notify('刷新完成', type='positive')
 
                     ui.timer(0.8, _apply, once=True)
 

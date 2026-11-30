@@ -276,13 +276,16 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             def _cd_tick() -> None:
                 left = refresh_state['until'] - time.time()
                 if left > 0:
-                    refresh_btn.disable().tooltip(f'冷却中（{int(left) + 1}s）')
+                    refresh_btn.disable()
+                    refresh_tip.text = f'冷却中（{int(left) + 1}s）'
                 else:
                     refresh_btn.enable()
+                    refresh_tip.text = '刷新（更新缓存文件）'
 
             refresh_btn = ui.button(icon='refresh', on_click=_refresh_now) \
-                .props('flat dense no-caps size=sm').classes('btn-ghost') \
-                .tooltip('刷新（更新缓存文件）')
+                .props('flat dense no-caps size=sm').classes('btn-ghost')
+            # tooltip 只创建一次，冷却期改文本（重复 .tooltip() 会叠加气泡）
+            refresh_tip = refresh_btn.tooltip('刷新（更新缓存文件）')
         data_box = ui.element('div').style(
             'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
             'padding:10px 12px')
@@ -310,8 +313,16 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             _render_data()
 
         # 缓存优先：force=False 先读缓存文件（没有才请求）；刷新按钮强制实时
+        def _apply_wrap(result: Any, err: str) -> None:
+            _apply(result, err)
+            if force:  # 手动刷新给出结果反馈
+                if err:
+                    _fast_notify(f'刷新失败：{err}', type='negative')
+                else:
+                    _fast_notify('刷新完成', type='positive')
+
         _bg_run(lambda: refresh_widget(token) if force else get_widget_cached(token),
-                _apply)
+                _apply_wrap)
 
     def _render_data() -> None:
         data = state['data']
