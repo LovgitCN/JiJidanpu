@@ -15,6 +15,7 @@ from nicegui import ui
 from jdp_common import SETTINGS, save_settings
 from jdp_notify import _fast_notify
 from jdp_widgets import card_head, empty_state
+from jdp_common import CLIPBOARD_JS
 from jdp_wuwa_api import (
     WuwaError,
     get_accounts,
@@ -98,7 +99,27 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     ui.icon('person' if is_active else 'person_outline') \
                         .style('font-size:18px;opacity:.8')
                     with ui.element('div').classes('list-main'):
-                        ui.label(_acc_label(acc, index)).classes('list-title')
+                        with ui.row().classes('items-center') \
+                                .style('gap:6px;flex-wrap:nowrap'):
+                            ui.label(_acc_label(acc, index)).classes('list-title')
+                            # 游戏特征码（= 角色 roleId，库街区角色卡片同号）
+                            code = str(((read_cache(acc['token']) or {})
+                                        .get('data') or {}).get('role_id') or '')
+                            if code:
+                                ui.label(f'特征码 {code}') \
+                                    .style('font-size:11px;opacity:.6;'
+                                           'white-space:nowrap')
+                                _code_holder: dict[str, str] = {'code': code}
+
+                                def _copy_code() -> None:
+                                    ui.run_javascript(
+                                        f'__jdpCopy({_code_holder["code"]!r})')
+                                    _fast_notify('特征码已复制', type='positive')
+
+                                ui.button(icon='content_copy', on_click=_copy_code) \
+                                    .props('flat dense size=xs') \
+                                    .classes('btn-ghost') \
+                                    .tooltip('复制特征码')
                     if is_active:
                         ui.label('当前').classes('list-tag')
                         ui.button(icon='delete', on_click=lambda t=acc['token']: _delete(t)) \
@@ -379,6 +400,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                         ui.label(tail).style('font-size:11px;opacity:.6;margin-top:5px')
 
     # 签到状态初始值：签到缓存优先，无记录时用今日 widget 服务器态兜底
+    ui.run_javascript(CLIPBOARD_JS)  # 特征码复制用的剪贴板助手
     for _acc in get_accounts():
         state['signin'].setdefault(
             _acc['token'], '已签到' if signin_state(_acc['token']) else '未签到')
