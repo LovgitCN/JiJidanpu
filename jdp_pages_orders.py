@@ -157,7 +157,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
             items = _filtered(IOG_FILE, ())
             rows = [{
                 'oid': str(i.get('orderId') or ''),
-                'view': str(i.get('jionOrder') or '') or str(i.get('orderId') or ''),
+                'view': str(i.get('orderIdView') or '') or str(i.get('jionOrder') or '') or str(i.get('orderId') or ''),
                 'proj': str(i.get('project') or ''),
                 'fee': money(i.get('recFee')),
             } for i in items]
