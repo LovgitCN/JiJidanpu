@@ -97,8 +97,6 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                         .style('font-size:18px;opacity:.8')
                     with ui.element('div').classes('list-main'):
                         ui.label(_acc_label(acc, index)).classes('list-title')
-                        ui.label('token 尾号 …' + acc['token'][-6:]) \
-                            .classes('list-sub')
                     if is_active:
                         ui.label('当前').classes('list-tag')
                         ui.button(icon='delete', on_click=lambda t=acc['token']: _delete(t)) \
