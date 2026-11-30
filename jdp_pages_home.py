@@ -348,7 +348,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                     'snap': None, 'data': None, 'err': '', 'auto_until': 0.0}
 
                 def _fmt_full(ts: int, cur: int = 0, total: int = 0) -> str:
-                    """回满时间戳 → 「x小时y分后满」；已满/时间戳无效返回相应文案。"""
+                    """回满时间戳 → 「x小时y分后更新」；已满/时间戳无效返回相应文案。"""
                     if not ts:
                         return ''
                     if total and cur >= total:
@@ -357,7 +357,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                     if left <= 0:
                         return ''
                     h, m = left // 3600, (left % 3600) // 60
-                    return f'{h}小时{m:02d}分后满' if h else f'{m}分钟后满'
+                    return f'{h}小时{m:02d}分后更新' if h else f'{m}分钟后更新'
 
                 def _render_wuwa() -> None:
                     data = wuwa_state['data']

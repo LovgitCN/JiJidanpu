@@ -40,7 +40,7 @@ def _fmt_full(ts: int, cur: int = 0, total: int = 0) -> str:
     if left <= 0:
         return ''  # 时间戳已过期且未满（电台等无意义的 refresh）不显示
     h, m = left // 3600, (left % 3600) // 60
-    return f'{h}小时{m:02d}分后满' if h else f'{m}分钟后满'
+    return f'{h}小时{m:02d}分后更新' if h else f'{m}分钟后更新'
 
 
 def render_wuwa(ctx: dict[str, Any]) -> None:
