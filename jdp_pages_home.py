@@ -31,7 +31,15 @@ from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
-from jdp_wuwa_api import WuwaError, get_widget_cached, refresh_widget, save_account, switch_account
+from jdp_wuwa_api import (
+    WuwaError,
+    get_accounts,
+    get_widget_cached,
+    read_signin_cache,
+    refresh_widget,
+    sign_in_auto,
+    switch_account,
+)
 from jdp_wuwa_login import open_login_dialog
 
 
@@ -253,6 +261,21 @@ def render_home(ctx: dict[str, Any]) -> None:
                         icon='refresh', on_click=lambda: _refresh_wuwa()) \
                         .props('flat dense no-caps size=sm').classes('btn-ghost') \
                         .tooltip('刷新（更新缓存文件）')
+                    # 切换账号：下拉列出所有库街区账号，点选即切换（读缓存刷新卡片）
+                    with ui.button(icon='swap_horiz',
+                                   on_click=lambda: None) \
+                            .props('flat dense no-caps size=sm').classes('btn-ghost'):
+                        with ui.menu():
+                            _accs = get_accounts()
+                            if _accs:
+                                for _acc in _accs:
+                                    ui.menu_item(_acc['name'] or '账号', on_click=(
+                                        lambda t=_acc['token']: _switch_wuwa(t)))
+                            else:
+                                ui.menu_item('暂无账号（去鸣潮页添加）', on_click=lambda: None)
+                    ui.button(icon='task_alt', on_click=lambda: _sign_current()) \
+                        .props('flat dense no-caps size=sm').classes('btn-ghost') \
+                        .tooltip('签到当前账号')
 
                     def _refresh_wuwa() -> None:
                         left = wuwa_refresh['until'] - time.time()
@@ -263,6 +286,49 @@ def render_home(ctx: dict[str, Any]) -> None:
                         wuwa_refresh['until'] = time.time() + 30
                         _fetch_wuwa(force=True)
 
+                    def _switch_wuwa(token: str) -> None:
+                        switch_account(token)
+                        wuwa_state['data'], wuwa_state['err'] = None, ''
+                        wuwa_state['snap'] = None
+                        _fetch_wuwa()  # 读新账号的缓存立即显示
+
+                    def _sign_current() -> None:
+                        token = str(SETTINGS.get('wuwa_token') or '')
+                        if not token:
+                            _fast_notify('还没有库街区账号，先去鸣潮页添加',
+                                         type='warning')
+                            return
+                        cached = read_signin_cache(token)
+                        if cached and cached.get('signed'):
+                            _fast_notify('今日已签到', type='info')
+                            return
+                        _fast_notify('签到中…', type='info')
+                        result: dict[str, Any] = {}
+
+                        def _work() -> None:
+                            try:
+                                result['res'] = sign_in_auto(token)
+                            except WuwaError as exc:
+                                result['err'] = str(exc)
+                            except Exception as exc:  # noqa: BLE001
+                                result['err'] = f'未知错误：{exc}'
+
+                        threading.Thread(target=_work, daemon=True).start()
+
+                        def _apply() -> None:
+                            if not result:
+                                return  # 还在请求中，下一轮再看
+                            if 'err' in result:
+                                _fast_notify(f'签到失败：{result["err"]}',
+                                             type='negative')
+                                return
+                            res = result['res']
+                            extra = ' ' + '、'.join(res['rewards'][:3]) \
+                                if res['rewards'] else ''
+                            _fast_notify(f'{res["msg"]}{extra}', type='positive')
+
+                        ui.timer(0.8, _apply, once=True)
+
                     def _cd_tick() -> None:
                         left = wuwa_refresh['until'] - time.time()
                         if left > 0:
@@ -270,13 +336,6 @@ def render_home(ctx: dict[str, Any]) -> None:
                                 f'冷却中（{int(left) + 1}s）')
                         else:
                             wuwa_refresh_btn.enable()
-
-                    ui.button(icon='dashboard', on_click=lambda: ctx['switch']('wuwa')) \
-                        .props('flat dense no-caps size=sm').classes('btn-ghost') \
-                        .tooltip('打开鸣潮页（多账号 / 签到 / 全部数据）')
-                    ui.button(icon='person_add', on_click=lambda: open_wuwa_login()) \
-                        .props('flat dense no-caps size=sm').classes('btn-ghost') \
-                        .tooltip('添加库街区账号')
                 ui.timer(1, _cd_tick)
                 wuwa_box = ui.element('div').classes('list')
 
@@ -340,7 +399,10 @@ def render_home(ctx: dict[str, Any]) -> None:
                             if data.get('cached'):
                                 ts = data.get('cached_at') or data.get('fetch_time') or 0
                                 sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
-                            sub += ' · ' + ('已签到' if data['sign_in'] else '今日未签到')
+                            # 签到状态以今日签到缓存为准（查看不发请求）
+                            sign = read_signin_cache(str(SETTINGS.get('wuwa_token') or ''))
+                            sub += ' · ' + ('已签到' if sign and sign.get('signed')
+                                            else '今日未签到')
                             card_head('鸣潮今日', 'sports_esports', sub)
                         elif err:
                             card_head('鸣潮今日', 'sports_esports', err[:18])

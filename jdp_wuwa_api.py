@@ -228,18 +228,57 @@ def get_signin_info(token: str, role_id: str, server_id: str, user_id: str) -> d
     return {'signed': bool(data.get('isSigIn')), 'goods': goods}
 
 
+def read_signin_cache(token: str) -> dict[str, Any] | None:
+    """读今日签到缓存 {signed, rewards}；无记录或记录非今天返回 None（视为未签）。"""
+    cache = read_json(CACHE_FILE)
+    entry = cache.get(_cache_key(token)) if isinstance(cache, dict) else None
+    sign = entry.get('signin') if isinstance(entry, dict) else None
+    if isinstance(sign, dict) and sign.get('date') == time.strftime('%Y-%m-%d'):
+        return sign
+    return None
+
+
+def write_signin_cache(token: str, signed: bool, rewards: list[str]) -> None:
+    """记录今日签到结果（是否签到 + 获得的奖励明细），按天失效。"""
+    try:
+        cache = read_json(CACHE_FILE)
+        if not isinstance(cache, dict):
+            cache = {}
+        key = _cache_key(token)
+        entry = cache.get(key) if isinstance(cache.get(key), dict) else {}
+        entry['signin'] = {'date': time.strftime('%Y-%m-%d'),
+                           'signed': signed, 'rewards': rewards}
+        cache[key] = entry
+        CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+    except (OSError, ValueError):
+        pass  # 缓存写失败不影响签到本身
+
+
+def sign_in_auto(token: str) -> dict[str, Any]:
+    """签到入口（UI 统一调）：自动从缓存取角色三件套，缺了先实时刷一次。"""
+    d = (read_cache(token) or {}).get('data') or {}
+    rid, sid, uid = d.get('role_id'), d.get('server_id'), d.get('user_id')
+    if not (rid and sid and uid):
+        d = refresh_widget(token)
+        rid, sid, uid = d['role_id'], d['server_id'], d['user_id']
+    return sign_in(token, rid, sid, uid)
+
+
 def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
     """库街区游戏签到（/encourage/signIn/v2，库街区 APP「每日签到」同款）。
 
-    先查签到配置拿奖励名称映射，未签到才发签到请求，返回 {msg, rewards}。
+    今日已签（缓存或服务器确认）直接返回，不发多余请求；签到成功把
+    奖励明细写进今日签到缓存。返回 {msg, rewards}。
     """
     if not token:
         raise WuwaError('未配置库街区 token')
-    if not (role_id and server_id and user_id):
-        raise WuwaError('缺少角色信息，请先刷新数据再签到')
+    cached = read_signin_cache(token)
+    if cached and cached.get('signed'):
+        return {'msg': '今日已签到', 'rewards': [], 'cached': True}
 
     info = get_signin_info(token, role_id, server_id, user_id)
     if info['signed']:
+        write_signin_cache(token, True, [])
         return {'msg': '今日已签到', 'rewards': []}
 
     month = time.strftime('%m')
@@ -248,6 +287,7 @@ def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str,
                             'userId': user_id, 'reqMonth': month})
     code = payload.get('code')
     if code == 1511:
+        write_signin_cache(token, True, [])
         return {'msg': '今日已签到', 'rewards': []}
     if code not in (0, 200):
         raise WuwaError(f'签到失败：{payload.get("msg") or code}')
@@ -262,6 +302,7 @@ def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str,
         name = str(meta.get('name') or '签到奖励')
         num = int(item.get('goodsNum') or meta.get('num') or 1)
         rewards.append(f'{name}×{num}')
+    write_signin_cache(token, True, rewards)
     return {'msg': '签到成功', 'rewards': rewards}
 
 

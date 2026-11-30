@@ -19,11 +19,11 @@ from jdp_wuwa_api import (
     WuwaError,
     get_accounts,
     get_widget_cached,
-    read_cache,
+    read_signin_cache,
     refresh_widget,
     remove_account,
     save_account,
-    sign_in,
+    sign_in_auto,
     switch_account,
 )
 from jdp_wuwa_login import open_login_dialog
@@ -161,7 +161,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 return
             for index, acc in enumerate(accs):
                 text = _signin_label(acc['token'])
-                done = text == '已签到'
+                done = text.startswith('已签到')
                 with ui.element('div').classes('list-item'):
                     ui.icon('check_circle' if done else 'radio_button_unchecked') \
                         .style('font-size:18px;opacity:.8;'
@@ -219,7 +219,8 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 extra = ''
                 if res['rewards']:
                     extra = ' ' + '、'.join(res['rewards'][:3])
-                state['signin'][token] = res['msg'] + extra if res['msg'] == '签到成功' \
+                # 签到成功后文案以「已签到」开头（行内保留奖励明细，判定也用它）
+                state['signin'][token] = '已签到' + extra if res['msg'] == '签到成功' \
                     else '已签到'
                 _fast_notify(f'{name} {res["msg"]}{extra}', type='positive')
             # 签到状态变了 → 刷新该账号缓存；若是当前账号顺带刷新页面数据
@@ -231,13 +232,8 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             _refresh_signin_rows()
 
         def _do_sign() -> Any:
-            # 角色三件套从缓存取，没有先实时查一次（签到参数必需）
-            d = (read_cache(token) or {}).get('data') or {}
-            rid, sid, uid = d.get('role_id'), d.get('server_id'), d.get('user_id')
-            if not (rid and sid and uid):
-                d = refresh_widget(token)
-                rid, sid, uid = d['role_id'], d['server_id'], d['user_id']
-            return sign_in(token, rid, sid, uid)
+            # 角色三件套自动从缓存取（缺了先实时刷），签到结果写今日缓存
+            return sign_in_auto(token)
 
         _bg_run(_do_sign, _apply)
 
@@ -295,12 +291,13 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         def _apply(result: Any, err: str) -> None:
             state['data'] = result
             state['err'] = err
-            # 顺手更新签到状态（widget 里有 hasSignIn）与未命名账号的角色名
+            # 顺手更新签到状态（以今日签到缓存为准）与未命名账号的角色名
             if result:
                 for acc in get_accounts():
                     if acc['token'] == token:
+                        sign = read_signin_cache(token)
                         state['signin'].setdefault(
-                            token, '已签到' if result['sign_in'] else '未签到')
+                            token, '已签到' if sign and sign.get('signed') else '未签到')
                         if not acc['name']:
                             save_account(token, result['role'])
                             _refresh_accounts()
@@ -364,6 +361,11 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     if tail:
                         ui.label(tail).style('font-size:11px;opacity:.6;margin-top:5px')
 
+    # 签到状态初始值：直接读今日签到缓存（查看不发请求）
+    for _acc in get_accounts():
+        _sign = read_signin_cache(_acc['token'])
+        state['signin'].setdefault(
+            _acc['token'], '已签到' if _sign and _sign.get('signed') else '未签到')
     _refresh_signin_rows()
     _fetch_data()
 
