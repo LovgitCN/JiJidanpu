@@ -24,6 +24,7 @@ from jdp_wuwa_api import (
     remove_account,
     save_account,
     sign_in_auto,
+    signin_state,
     switch_account,
 )
 from jdp_wuwa_login import open_login_dialog
@@ -296,13 +297,12 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         def _apply(result: Any, err: str) -> None:
             state['data'] = result
             state['err'] = err
-            # 顺手更新签到状态（以今日签到缓存为准）与未命名账号的角色名
+            # 顺手更新签到状态（缓存优先 + 今日服务器态兜底）与未命名账号的角色名
             if result:
                 for acc in get_accounts():
                     if acc['token'] == token:
-                        sign = read_signin_cache(token)
                         state['signin'].setdefault(
-                            token, '已签到' if sign and sign.get('signed') else '未签到')
+                            token, '已签到' if signin_state(token) else '未签到')
                         if not acc['name']:
                             save_account(token, result['role'])
                             _refresh_accounts()
@@ -366,11 +366,10 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     if tail:
                         ui.label(tail).style('font-size:11px;opacity:.6;margin-top:5px')
 
-    # 签到状态初始值：直接读今日签到缓存（查看不发请求）
+    # 签到状态初始值：签到缓存优先，无记录时用今日 widget 服务器态兜底
     for _acc in get_accounts():
-        _sign = read_signin_cache(_acc['token'])
         state['signin'].setdefault(
-            _acc['token'], '已签到' if _sign and _sign.get('signed') else '未签到')
+            _acc['token'], '已签到' if signin_state(_acc['token']) else '未签到')
     _refresh_signin_rows()
     _fetch_data()
 

@@ -38,6 +38,7 @@ from jdp_wuwa_api import (
     read_signin_cache,
     refresh_widget,
     sign_in_auto,
+    signin_state,
     switch_account,
 )
 from jdp_wuwa_login import open_login_dialog
@@ -401,10 +402,9 @@ def render_home(ctx: dict[str, Any]) -> None:
                             if data.get('cached'):
                                 ts = data.get('cached_at') or data.get('fetch_time') or 0
                                 sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
-                            # 签到状态以今日签到缓存为准（查看不发请求）
-                            sign = read_signin_cache(str(SETTINGS.get('wuwa_token') or ''))
-                            sub += ' · ' + ('已签到' if sign and sign.get('signed')
-                                            else '今日未签到')
+                            # 签到状态：缓存优先 + 今日服务器态兜底（查看不发请求）
+                            signed = signin_state(str(SETTINGS.get('wuwa_token') or ''))
+                            sub += ' · ' + ('已签到' if signed else '今日未签到')
                             card_head('鸣潮今日', 'sports_esports', sub)
                         elif err:
                             card_head('鸣潮今日', 'sports_esports', err[:18])

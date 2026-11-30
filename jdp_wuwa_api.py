@@ -238,6 +238,22 @@ def read_signin_cache(token: str) -> dict[str, Any] | None:
     return None
 
 
+def signin_state(token: str) -> bool:
+    """今日是否已签（查看用，不发请求）。
+
+    优先今日签到缓存（本应用签的才有记录）；无记录时若 widget 缓存是
+    今天刷新过的，用其服务器态兜底（覆盖在手机 APP 签到的情况）。
+    """
+    sign = read_signin_cache(token)
+    if sign and sign.get('signed'):
+        return True
+    entry = read_cache(token) or {}
+    saved = entry.get('saved_at') or 0
+    if saved and time.strftime('%Y-%m-%d', time.localtime(saved)) == time.strftime('%Y-%m-%d'):
+        return bool((entry.get('data') or {}).get('sign_in'))
+    return False
+
+
 def write_signin_cache(token: str, signed: bool, rewards: list[str]) -> None:
     """记录今日签到结果（是否签到 + 获得的奖励明细），按天失效。"""
     try:
