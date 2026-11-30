@@ -265,9 +265,6 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             ui.element('div').classes('spacer')
             # 刷新按钮带 30s 冷却（防连点）：冷却期点击弹剩余秒数提示
             refresh_state = {'until': 0.0}
-            refresh_btn = ui.button(icon='refresh', on_click=_refresh_now) \
-                .props('flat dense no-caps size=sm').classes('btn-ghost') \
-                .tooltip('刷新（更新缓存文件）')
 
             def _refresh_now() -> None:
                 left = refresh_state['until'] - time.time()
@@ -283,6 +280,10 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     refresh_btn.disable().tooltip(f'冷却中（{int(left) + 1}s）')
                 else:
                     refresh_btn.enable()
+
+            refresh_btn = ui.button(icon='refresh', on_click=_refresh_now) \
+                .props('flat dense no-caps size=sm').classes('btn-ghost') \
+                .tooltip('刷新（更新缓存文件）')
         data_box = ui.element('div').style(
             'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
             'padding:10px 12px')
