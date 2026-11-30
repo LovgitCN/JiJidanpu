@@ -43,7 +43,8 @@ def _tip_hall(item: dict) -> None:
     if hours not in (None, '', '0', 0):
         ui.label(f'时长：{hours} 小时').classes('hall-tip-line')
     ui.label(money(item.get('recFee'))).classes('hall-tip-price')
-    ui.label(str(item.get('orderId') or '')).classes('hall-tip-mono')
+    # 与列表一致：优先接单号 jionOrder（展示单号），无则退回真实 orderId
+    ui.label(str(item.get('jionOrder') or item.get('orderId') or '')).classes('hall-tip-mono')
 def _tip_log(entry: dict) -> None:
     """监听日志悬停提示：完整消息原文 + 命中时间"""
     ui.label(f'命中时间：{entry.get("time") or "-"}').classes('hall-tip-line')
@@ -217,7 +218,8 @@ def render_home(ctx: dict[str, Any]) -> None:
                                     with ui.element('div').classes('list-main'):
                                         # 显示订单内容（project），无内容时退回游戏名
                                         ui.label(short(item.get('project') or item.get('gameName') or '未知内容', 20)).classes('list-title')
-                                        ui.label(short(item.get('orderId'), 22)).classes('list-sub')
+                                        # 与订单管理页一致：优先展示接单号 jionOrder（展示单号）
+                                        ui.label(short(item.get('jionOrder') or item.get('orderId'), 22)).classes('list-sub')
                                     ui.label(money(item.get('recFee'))).classes('list-tag')
                                     # 悬停显示完整信息（标题太长列表里只截了 20 字）
                                     with ui.tooltip().classes('hall-tip') \
