@@ -262,12 +262,15 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 return
             state['data'] = result.get('data')
             state['err'] = str(result.get('err') or '')
-            # 顺手更新签到状态（widget 里有 hasSignIn）
+            # 顺手更新签到状态（widget 里有 hasSignIn）与未命名账号的角色名
             if state['data']:
-                for acc in state['accounts']:
+                for acc in get_accounts():
                     if acc['token'] == token:
                         state['signin'].setdefault(
                             token, '已签到' if state['data']['sign_in'] else '未签到')
+                        if not acc['name']:
+                            save_account(token, state['data']['role'])
+                            _refresh_accounts()
                 _refresh_signin_rows()
             _render_data()
 
@@ -305,17 +308,15 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                 ratio = min(bar['cur'] / bar['total'], 1.0) if bar['total'] else 0.0
                 tail = _fmt_full(bar['refresh'], bar['cur'], bar['total']) \
                     if bar['refresh'] else ''
-                with ui.element('div').classes('list-item') \
-                        .style('flex-wrap:wrap;row-gap:4px'):
-                    with ui.element('div').classes('list-main') \
-                            .style('flex:1 1 140px;min-width:140px'):
+                with ui.element('div').classes('list-item').style('align-items:center'):
+                    with ui.element('div').style('flex:0 0 150px;min-width:150px'):
                         ui.label(bar['name']).classes('list-title')
                         if tail:
                             ui.label(tail).classes('list-sub')
-                    ui.linear_progress(value=ratio) \
-                        .props('rounded color=primary') \
-                        .classes('w-40').style('flex:0 0 160px')
-                    ui.label(f'{bar["cur"]} / {bar["total"]}').classes('list-tag')
+                    ui.linear_progress(value=ratio, show_value=False) \
+                        .style('flex:1 1 120px;height:8px;border-radius:6px;overflow:hidden')
+                    ui.label(f'{bar["cur"]} / {bar["total"]}') \
+                        .style('flex:0 0 96px;text-align:right;font-size:13px;opacity:.85')
 
     _refresh_signin_rows()
     _fetch_data()
