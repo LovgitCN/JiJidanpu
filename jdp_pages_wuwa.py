@@ -356,12 +356,10 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         data_title.clear()
         with data_title:
             if data:
-                sub = data['role']
-                if data.get('cached'):
-                    ts = data.get('cached_at') or data.get('fetch_time') or 0
-                    sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
-                sub += ' · 已签到' if data['sign_in'] else ' · 未签到'
-                card_head('今日数据', 'monitoring', sub)
+                # 副标题：角色名 / 签到状态（缓存优先 + 今日服务器态兜底）
+                signed = signin_state(str(SETTINGS.get('wuwa_token') or ''))
+                card_head('今日数据', 'monitoring',
+                          f'{data["role"]} · ' + ('已签到' if signed else '未签到'))
             elif err:
                 card_head('今日数据', 'monitoring', err[:18])
             else:

@@ -397,18 +397,15 @@ def render_home(ctx: dict[str, Any]) -> None:
                             if err:  # 上次刷新失败但仍展示旧数据
                                 ui.label(f'刷新失败：{err}').classes('list-sub') \
                                     .style('color:var(--pill-danger);padding:4px 8px')
-                    # 标题：角色名 / 签到状态 / 缓存时间
+                    # 标题：角色名 / 签到状态
                     wuwa_title.clear()
                     with wuwa_title:
                         if data:
-                            sub = data['role']
-                            if data.get('cached'):
-                                ts = data.get('cached_at') or data.get('fetch_time') or 0
-                                sub += f' · 缓存 {time.strftime("%H:%M", time.localtime(ts))}'
                             # 签到状态：缓存优先 + 今日服务器态兜底（查看不发请求）
                             signed = signin_state(str(SETTINGS.get('wuwa_token') or ''))
-                            sub += ' · ' + ('已签到' if signed else '今日未签到')
-                            card_head('鸣潮今日', 'sports_esports', sub)
+                            card_head('鸣潮今日', 'sports_esports',
+                                      f'{data["role"]} · '
+                                      + ('已签到' if signed else '今日未签到'))
                         elif err:
                             card_head('鸣潮今日', 'sports_esports', err[:18])
                         else:
