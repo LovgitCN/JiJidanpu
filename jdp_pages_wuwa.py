@@ -20,6 +20,7 @@ from jdp_wuwa_api import (
     WuwaError,
     get_accounts,
     get_widget_cached,
+    read_cache,
     read_signin_cache,
     refresh_widget,
     remove_account,
