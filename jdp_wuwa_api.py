@@ -16,6 +16,8 @@ import requests
 from jdp_common import SETTINGS, save_settings
 
 API_URL = 'https://api.kurobbs.com/gamer/widget/game3/getData'
+SMS_URL = 'https://api.kurobbs.com/user/getSmsCode'
+LOGIN_URL = 'https://api.kurobbs.com/user/sdkLogin'
 TIMEOUT = 10
 
 
@@ -32,17 +34,79 @@ def ensure_devcode() -> str:
 def _headers(token: str) -> dict[str, str]:
     return {
         'token': token,
+        **_login_headers(),
+        'content-type': 'application/x-www-form-urlencoded',
+    }
+
+
+def _login_headers() -> dict[str, str]:
+    """APP 端公共请求头（发码/登录/查数据同套，devCode 贯穿发码与登录）。"""
+    return {
         'source': 'android',
         'devcode': ensure_devcode(),
         'osversion': 'Android',
+        'distinct_id': ensure_devcode(),
         'countrycode': 'CN',
         'model': '23127PN0CC',
         'lang': 'zh-Hans',
         'version': '3.1.2',
         'versioncode': '31020',
+        'channelid': '2',
         'user-agent': 'okhttp/3.11.0',
-        'content-type': 'application/x-www-form-urlencoded',
+        'accept-encoding': 'gzip',
     }
+
+
+def send_sms(mobile: str, geetest_json: str = '') -> str:
+    """发送短信验证码。返回 'sent'（已发送）或 'need_geetest'（需过极验滑块）。
+
+    geeTestData 可为空：先空发，服务器要求极验时（data.geeTest=true）再走滑块。
+    """
+    try:
+        resp = requests.post(SMS_URL, headers=_login_headers(), timeout=TIMEOUT,
+                             data={'mobile': str(mobile),
+                                   **({'geeTestData': geetest_json} if geetest_json else {})})
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        raise WuwaError(f'网络请求失败：{exc}') from exc
+    except ValueError as exc:
+        raise WuwaError(f'返回内容不是 JSON：{resp.text[:120]}') from exc
+
+    if payload.get('code') == 242:
+        raise WuwaError('发送验证码太频繁，请稍后再试')
+    if payload.get('code') != 200:
+        raise WuwaError(f'发送验证码失败：{payload.get("msg") or payload.get("code")}')
+    data = payload.get('data') if isinstance(payload.get('data'), dict) else {}
+    return 'need_geetest' if data.get('geeTest') else 'sent'
+
+
+def sms_login(mobile: str, sms_code: str) -> str:
+    """手机号 + 验证码登录，返回库街区 token（JWT）。
+
+    注意：APP 端同一账号只能有一个登录态，登录后库街区 APP 需重新登录。
+    """
+    try:
+        resp = requests.post(
+            LOGIN_URL, headers=_login_headers(), timeout=TIMEOUT,
+            data={'mobile': str(mobile), 'devCode': ensure_devcode(),
+                  'code': str(sms_code), 'gameList': ''})
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        raise WuwaError(f'网络请求失败：{exc}') from exc
+    except ValueError as exc:
+        raise WuwaError(f'返回内容不是 JSON：{resp.text[:120]}') from exc
+
+    if payload.get('code') != 200:
+        msg = str(payload.get('msg') or '')
+        raise WuwaError(f'登录失败：{msg or payload.get("code")}'
+                        + ('（验证码错误或已过期）' if payload.get('code') == -130 else ''))
+    data = payload.get('data') if isinstance(payload.get('data'), dict) else {}
+    token = str(data.get('token') or '')
+    if not token:
+        raise WuwaError('登录返回中没有 token，请重试')
+    return token
 
 
 class WuwaError(Exception):

@@ -31,7 +31,44 @@ from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
-from jdp_wuwa_api import WuwaError, fetch_widget
+from jdp_wuwa_api import WuwaError, fetch_widget, send_sms, sms_login
+
+# 极验 v4 滑块（库街区场景 captchaId，来自开源 McKuro/Haiyu 项目）：
+# 在弹窗容器里初始化 popup 滑块，通过后把 validate JSON 回传 Python 重发验证码
+WUWA_GT4_JS = '''
+(function() {
+  var CAPTCHA_ID = '3f7e2d848ce0cb7e7d019d621e556ce2';
+  if (window.__wuwaCap) { try { window.__wuwaCap.destroy(); } catch (e) {} window.__wuwaCap = null; }
+  function init() {
+    window.initGeetest4({
+      captchaId: CAPTCHA_ID, product: 'popup', https: true, language: 'zho',
+      onError: function(err) { emitEvent('wuwa_geetest_fail', JSON.stringify(err)); }
+    }, function(captcha) {
+      window.__wuwaCap = captcha;
+      captcha.appendTo('#wuwa-captcha');
+      captcha.onReady(function() {
+        var shown = false;
+        ['showCaptcha', 'showBox', 'boxShow', 'show'].forEach(function(m) {
+          if (!shown && typeof captcha[m] === 'function') {
+            try { captcha[m](); shown = true; } catch (e) {}
+          }
+        });
+      }).onSuccess(function() {
+        var r = captcha.getValidate();
+        if (r) { r.captcha_id = CAPTCHA_ID; emitEvent('wuwa_geetest_done', JSON.stringify(r)); }
+        try { captcha.destroy(); } catch (e) {}
+        window.__wuwaCap = null;
+      }).onError(function() { emitEvent('wuwa_geetest_fail', '验证出错，请重试'); });
+    });
+  }
+  if (window.initGeetest4) { init(); return; }
+  var s = document.createElement('script');
+  s.src = 'https://static.geetest.com/v4/gt4.js';
+  s.onload = init;
+  s.onerror = function() { emitEvent('wuwa_geetest_fail', '极验脚本加载失败，请检查网络'); };
+  document.head.appendChild(s);
+})();
+'''
 from jdp_wechat import load_watch_log
 
 def _tip_hall(item: dict) -> None:
@@ -273,7 +310,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                     with wuwa_box:
                         token = str(SETTINGS.get('wuwa_token') or '')
                         if not token and not data:
-                            empty_state('右上角设置按钮粘贴库街区 token', 'vpn_key')
+                            empty_state('右上角设置按钮登录库街区账号', 'vpn_key')
                         elif err and not data:
                             empty_state(err, 'error')
                         elif data:
@@ -342,36 +379,33 @@ def render_home(ctx: dict[str, Any]) -> None:
                 _fetch_wuwa()
                 ui.timer(60, _fetch_wuwa)  # 每分钟刷新（含倒计时推进）
 
-            # token 配置弹窗（卡片右上角齿轮打开）
-            with ui.dialog() as wuwa_dlg, ui.card().style('min-width:420px'):
-                ui.label('库街区 token').classes('card-title').style('margin-bottom:4px')
-                ui.label('手机抓包库街区 APP（过滤 api.kurobbs.com），'
-                         '复制任意请求头里 eyJ 开头的 token 粘贴到这里').classes('card-hint') \
-                    .style('margin-bottom:8px')
-                token_input = ui.input(placeholder='eyJhbGciOiJIUzI1NiJ9...',
-                                       value=str(SETTINGS.get('wuwa_token') or '')) \
-                    .classes('w-full').props('outlined dense')
-                test_result = ui.label('').style('font-size:12px;min-height:16px')
+            # 登录弹窗（卡片右上角齿轮打开）：手机号 + 验证码登录库街区
+            wuwa_login: dict[str, Any] = {
+                'open': False,      # 弹窗是否打开（事件处理器据此防重复触发）
+                'left': 0,          # 重发倒计时
+                'mobile': '',
+            }
 
-                def _save_token() -> None:
-                    SETTINGS['wuwa_token'] = str(token_input.value or '').strip()
-                    save_settings()
-                    wuwa_state['data'], wuwa_state['err'], wuwa_state['snap'] = None, '', None
-                    _fetch_wuwa()
-                    _fast_notify('已保存，正在验证…', type='info')
-                    wuwa_dlg.close()
+            with ui.dialog() as wuwa_dlg, ui.card().style('min-width:400px'):
+                ui.label('库街区登录').classes('card-title').style('margin-bottom:2px')
+                ui.label('使用库洛账号（库街区 APP 同一账号）手机号登录，'
+                         '登录后手机上的库街区 APP 需重新登录（单端登录）') \
+                    .classes('card-hint').style('margin-bottom:8px')
+                phone_input = ui.input(placeholder='手机号', label='手机号') \
+                    .classes('w-full').props('outlined dense maxlength=11')
+                login_status = ui.label('').style('font-size:12px;min-height:16px')
 
-                def _test_token() -> None:
-                    token = str(token_input.value or '').strip()
-                    if not token:
-                        test_result.style('color:var(--pill-warn)').set_text('请先粘贴 token')
-                        return
-                    test_result.style('opacity:.6').set_text('验证中…')
+                def _status(text: str, color: str = '') -> None:
+                    login_status.style(f'color:{color}' if color else 'opacity:.75') \
+                        .set_text(text)
+
+                def _run_bg(label: str, fn, done) -> None:  # noqa: ANN001 - 通用后台执行
+                    """fn() 在后台线程跑，完成/失败都回 UI 线程调 done(result)。"""
                     holder: dict[str, Any] = {}
 
                     def _work() -> None:
                         try:
-                            holder['data'] = fetch_widget(token)
+                            holder['ok'] = fn()
                         except WuwaError as exc:
                             holder['err'] = str(exc)
                         except Exception as exc:  # noqa: BLE001
@@ -379,24 +413,111 @@ def render_home(ctx: dict[str, Any]) -> None:
 
                     threading.Thread(target=_work, daemon=True).start()
 
-                    def _show() -> None:
+                    def _check() -> None:
                         if not holder:
-                            ui.timer(0.5, _show, once=True)
+                            ui.timer(0.5, _check, once=True)
                             return
-                        if 'err' in holder:
-                            test_result.style('color:var(--pill-danger)') \
-                                .set_text(f'失败：{holder["err"]}')
-                        else:
-                            d = holder['data']
-                            test_result.style('color:var(--pill-ok)') \
-                                .set_text(f'成功：{d["role"]} 体力 {d["energy"]["cur"]}/{d["energy"]["total"]}')
+                        done(holder.get('ok'), str(holder.get('err') or ''))
 
-                    ui.timer(0.5, _show, once=True)
+                    ui.timer(0.5, _check, once=True)
+                    _status(f'{label}…')
 
-                with ui.row().classes('w-full justify-end').style('margin-top:8px'):
-                    ui.button('验证', on_click=_test_token).props('flat no-caps')
-                    ui.button('保存', icon='check', on_click=_save_token) \
+                def _after_sms(result: Any, err: str) -> None:
+                    if err:
+                        wuwa_login['left'] = 0
+                        _status(f'验证码发送失败：{err}', 'var(--pill-danger)')
+                        return
+                    if result == 'need_geetest':
+                        # 服务器要求极验：在弹窗内嵌 gt4 滑块，通过后回调发码
+                        _status('请完成滑块人机验证')
+                        ui.run_javascript(WUWA_GT4_JS)
+                        return
+                    wuwa_login['left'] = 60
+                    _status('验证码已发送，请查收短信', 'var(--pill-ok)')
+
+                def _get_code() -> None:
+                    if wuwa_login['left'] > 0:
+                        return
+                    mobile = str(phone_input.value or '').strip()
+                    if not mobile.isdigit() or len(mobile) != 11:
+                        _status('请输入 11 位手机号', 'var(--pill-warn)')
+                        return
+                    wuwa_login['mobile'] = mobile
+                    _run_bg('发送验证码', lambda: send_sms(mobile), _after_sms)
+
+                code_input = ui.input(placeholder='短信验证码', label='短信验证码') \
+                    .classes('w-full').props('outlined dense maxlength=6')
+                wuwa_login['code'] = code_input
+
+                def _do_login() -> None:
+                    code = str(code_input.value or '').strip()
+                    if not code.isdigit():
+                        _status('请输入短信验证码', 'var(--pill-warn)')
+                        return
+                    mobile = wuwa_login.get('mobile') or str(phone_input.value or '').strip()
+
+                    def _done(token: Any, err: str) -> None:
+                        if err:
+                            _status(f'登录失败：{err}', 'var(--pill-danger)')
+                            return
+                        SETTINGS['wuwa_token'] = str(token)
+                        save_settings()
+                        wuwa_state['data'], wuwa_state['err'], wuwa_state['snap'] = None, '', None
+                        wuwa_dlg.close()
+                        _fetch_wuwa()
+                        _fast_notify('库街区登录成功，体力数据已同步', type='positive')
+
+                    _run_bg('登录中', lambda: sms_login(mobile, code), _done)
+
+                def _on_geetest_done(event) -> None:
+                    """极验滑块通过 → JS 回传 validate JSON → 带极验数据重发验证码。"""
+                    if not wuwa_login['open'] or not wuwa_login['mobile']:
+                        return
+                    try:
+                        import json as _json  # noqa: PLC0415
+                        payload = event.args
+                        if isinstance(payload, (list, tuple)):
+                            payload = payload[0]
+                        geetest_json = payload if isinstance(payload, str) else _json.dumps(payload)
+                        _json.loads(geetest_json)  # 先校验合法性
+                    except Exception:  # noqa: BLE001
+                        return
+                    _status('验证通过，正在发送验证码…', 'var(--pill-ok)')
+                    _run_bg('发送验证码',
+                            lambda: send_sms(wuwa_login['mobile'], geetest_json),
+                            _after_sms)
+
+                ui.on('wuwa_geetest_done', _on_geetest_done)
+                ui.on('wuwa_geetest_fail', lambda event: _status(
+                    '人机验证失败：' + str(event.args), 'var(--pill-danger)')
+                    if wuwa_login['open'] else None)
+
+                # 极验滑块容器（gt4 popup 会盖在弹窗上层）
+                ui.element('div').props('id=wuwa-captcha').style('min-height:2px')
+
+                with ui.row().classes('w-full items-center justify-between') \
+                        .style('margin-top:4px'):
+                    code_btn = ui.button('获取验证码', on_click=_get_code) \
+                        .props('flat no-caps')
+                    ui.button('登录', icon='login', on_click=_do_login) \
                         .props('unelevated no-caps')
+
+                def _tick() -> None:
+                    """重发倒计时：每秒减 1，归零后恢复按钮。"""
+                    left = wuwa_login['left']
+                    if left <= 0:
+                        code_btn.enable().set_text('获取验证码')
+                        return
+                    wuwa_login['left'] = left - 1
+                    code_btn.disable().set_text(f'重发({left}s)')
+
+                ui.timer(1, _tick)
+
+                def _on_open() -> None:
+                    wuwa_login['open'] = True
+
+                wuwa_dlg.on('show', _on_open)
+                wuwa_dlg.on('hide', lambda: wuwa_login.update(open=False))
 
             # 微信监听日志：后台命中订单卡片时记录的时间 + 群名 + 消息原文；
             # 卡片右上角的「监听」开关就是监听启动按钮（设置页只留过滤条件配置）
