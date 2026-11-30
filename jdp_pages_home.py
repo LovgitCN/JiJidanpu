@@ -344,7 +344,8 @@ def render_home(ctx: dict[str, Any]) -> None:
                 ui.timer(1, _cd_tick)
                 wuwa_box = ui.element('div').classes('list')
 
-                wuwa_state: dict[str, Any] = {'snap': None, 'data': None, 'err': ''}
+                wuwa_state: dict[str, Any] = {
+                    'snap': None, 'data': None, 'err': '', 'auto_until': 0.0}
 
                 def _fmt_full(ts: int, cur: int = 0, total: int = 0) -> str:
                     """回满时间戳 → 「x小时y分后满」；已满/时间戳无效返回相应文案。"""
@@ -413,7 +414,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                         else:
                             card_head('鸣潮今日', 'sports_esports', '未登录')
 
-                def _fetch_wuwa(force: bool = False) -> None:
+                def _fetch_wuwa(force: bool = False, silent: bool = False) -> None:
                     """缓存优先查询：读缓存文件显示，点刷新按钮才发请求更新缓存。"""
                     token = str(SETTINGS.get('wuwa_token') or '')
                     if not token:
@@ -439,7 +440,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                         wuwa_state['data'] = result.get('data')
                         wuwa_state['err'] = str(result.get('err') or '')
                         _render_wuwa()
-                        if force:  # 手动刷新给出结果反馈
+                        if force and not silent:  # 手动刷新给出结果反馈
                             if wuwa_state['err']:
                                 _fast_notify(f'刷新失败：{wuwa_state["err"]}',
                                              type='negative')
@@ -451,10 +452,15 @@ def render_home(ctx: dict[str, Any]) -> None:
                 _fetch_wuwa()
 
                 def _redraw() -> None:
-                    """倒计时随时间推进：只用缓存数据重绘，不发网络请求。"""
+                    """倒计时随时间推进；缓存超过 5 分钟自动静默刷新（体力会恢复）。"""
                     if wuwa_state['data']:
                         wuwa_state['snap'] = None
                         _render_wuwa()
+                        cached_at = wuwa_state['data'].get('cached_at') or 0
+                        if time.time() - cached_at > 300 \
+                                and wuwa_state['auto_until'] < time.time():
+                            wuwa_state['auto_until'] = time.time() + 300  # 防重入
+                            _fetch_wuwa(force=True, silent=True)
 
                 ui.timer(60, _redraw)
 

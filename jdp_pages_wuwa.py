@@ -50,6 +50,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         'snap': None,
         'signin': {},        # token → 签到状态文案（初始按登录态判定）
         'accounts': [],
+        'auto_until': 0.0,   # 自动静默刷新防重入时间戳
     }
 
     def _acc_label(acc: dict[str, str], index: int) -> str:
@@ -290,7 +291,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
             'padding:10px 12px')
 
-    def _fetch_data(force: bool = False) -> None:
+    def _fetch_data(force: bool = False, silent: bool = False) -> None:
         token = str(SETTINGS.get('wuwa_token') or '')
         if not token:
             state['data'], state['err'] = None, ''
@@ -315,7 +316,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         # 缓存优先：force=False 先读缓存文件（没有才请求）；刷新按钮强制实时
         def _apply_wrap(result: Any, err: str) -> None:
             _apply(result, err)
-            if force:  # 手动刷新给出结果反馈
+            if force and not silent:  # 手动刷新给出结果反馈
                 if err:
                     _fast_notify(f'刷新失败：{err}', type='negative')
                 else:
@@ -385,10 +386,15 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
     _fetch_data()
 
     def _redraw() -> None:
-        """倒计时随时间推进：只用缓存数据重绘，不发网络请求。"""
-        if state['data'] and state['data'].get('cached'):
+        """倒计时随时间推进；缓存超过 5 分钟自动静默刷新（体力会恢复）。"""
+        data = state['data']
+        if data and data.get('cached'):
             state['snap'] = None
             _render_data()
+            cached_at = data.get('cached_at') or 0
+            if time.time() - cached_at > 300 and state['auto_until'] < time.time():
+                state['auto_until'] = time.time() + 300  # 防重入
+                _fetch_data(force=True, silent=True)
 
     ui.timer(60, _redraw)
     ui.timer(1, _cd_tick)         # 刷新按钮 30s 冷却恢复

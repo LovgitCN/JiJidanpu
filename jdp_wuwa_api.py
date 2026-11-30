@@ -394,9 +394,11 @@ def get_widget_cached(token: str) -> dict[str, Any] | None:
 
 
 def refresh_widget(token: str) -> dict[str, Any]:
-    """强制实时查询并更新缓存（刷新按钮）。"""
+    """强制实时查询并更新缓存（刷新按钮）。返回数据带 cached_at 供倒计时重绘。"""
     data = fetch_widget(token)
     write_cache(token, data)
+    data['cached'] = True
+    data['cached_at'] = (read_cache(token) or {}).get('saved_at') or int(time.time())
     return data
 
 
