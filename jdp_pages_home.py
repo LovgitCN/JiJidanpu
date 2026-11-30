@@ -391,7 +391,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                 ui.label('使用库洛账号（库街区 APP 同一账号）手机号登录，'
                          '登录后手机上的库街区 APP 需重新登录（单端登录）') \
                     .classes('card-hint').style('margin-bottom:8px')
-                phone_input = ui.input(placeholder='手机号', label='手机号') \
+                phone_input = ui.input(label='手机号') \
                     .classes('w-full').props('outlined dense maxlength=11')
                 login_status = ui.label('').style('font-size:12px;min-height:16px')
 
@@ -445,7 +445,7 @@ def render_home(ctx: dict[str, Any]) -> None:
                     wuwa_login['mobile'] = mobile
                     _run_bg('发送验证码', lambda: send_sms(mobile), _after_sms)
 
-                code_input = ui.input(placeholder='短信验证码', label='短信验证码') \
+                code_input = ui.input(label='短信验证码') \
                     .classes('w-full').props('outlined dense maxlength=6')
                 wuwa_login['code'] = code_input
 
