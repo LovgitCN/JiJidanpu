@@ -19,6 +19,7 @@ import requests
 from jdp_common import BASE_DIR, SETTINGS, read_json, save_settings
 
 API_URL = 'https://api.kurobbs.com/gamer/widget/game3/getData'
+API_REFRESH_URL = 'https://api.kurobbs.com/gamer/widget/game3/refresh'
 SMS_URL = 'https://api.kurobbs.com/user/getSmsCode'
 LOGIN_URL = 'https://api.kurobbs.com/user/sdkLogin'
 SIGNIN_URL = 'https://api.kurobbs.com/encourage/signIn/v2'
@@ -119,30 +120,46 @@ class WuwaError(Exception):
 
 
 def fetch_widget(token: str) -> dict[str, Any]:
-    """拉取今日数据。返回统一结构，失败抛 WuwaError（msg 可直接弹给用户）。"""
+    """拉取今日数据。返回统一结构，失败抛 WuwaError（msg 可直接弹给用户）。
+
+    优先 /gamer/widget/game3/refresh（服务器现算，数据实时）；getData 端点
+    返回的是服务端缓存快照（可能滞后数小时），仅作降级备用。
+    """
     if not token:
         raise WuwaError('未配置库街区 token')
-    try:
-        resp = requests.post(
-            API_URL,
-            headers=_headers(token),
-            data={'gameId': 3, 'sizeType': 1, 'type': 2},
-            timeout=TIMEOUT,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-    except requests.RequestException as exc:
-        raise WuwaError(f'网络请求失败：{exc}') from exc
-    except ValueError as exc:
-        raise WuwaError(f'返回内容不是 JSON：{resp.text[:120]}') from exc
+    last_code = None
+    last_msg = ''
+    for url in (API_REFRESH_URL, API_URL):
+        try:
+            resp = requests.post(
+                url,
+                headers=_headers(token),
+                data={'gameId': 3, 'sizeType': 1, 'type': 2},
+                timeout=TIMEOUT,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except requests.RequestException as exc:
+            last_msg = f'网络请求失败：{exc}'
+            continue  # refresh 失败降级 getData
+        except ValueError as exc:
+            last_msg = f'返回内容不是 JSON：{resp.text[:120]}'
+            continue
 
-    code = payload.get('code')
-    if code == 220:
-        raise WuwaError('token 已失效，请重新抓取粘贴')
-    if code != 200:
-        raise WuwaError(f'接口返回异常 code={code}：{payload.get("msg") or "未知错误"}')
+        code = payload.get('code')
+        if code == 220:
+            raise WuwaError('token 已失效，请重新登录该账号')
+        if code == 200 and isinstance(payload.get('data'), dict):
+            return _parse_widget(payload['data'])
+        last_code, last_msg = code, str(payload.get('msg') or '未知错误')
 
-    data = payload.get('data')
+    if last_code == 220:
+        raise WuwaError('token 已失效，请重新登录该账号')
+    raise WuwaError(f'接口返回异常 code={last_code}：{last_msg}')
+
+
+def _parse_widget(data: dict[str, Any]) -> dict[str, Any]:
+    """把接口返回的 data 对象解析成统一结构（widget 数据 → 页面展示字段）。"""
     if not isinstance(data, dict):
         raise WuwaError('接口返回了空数据（可能尚未在库街区绑定角色）')
 
