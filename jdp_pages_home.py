@@ -31,6 +31,8 @@ from jdp_data import HOME_ORDER_SPEC, attach_settle_status, build_rows, my_order
 from jdp_notify import _fast_notify, notify_existing_hall_matches
 from jdp_order_images import fetch_images_async, order_image_files, show_order_images
 from jdp_wechat import load_watch_log
+from jdp_wuwa_api import WuwaError, fetch_widget
+from jdp_wechat import load_watch_log
 
 def _tip_hall(item: dict) -> None:
     """大厅订单悬停提示：内容全文 + 游戏/时长 + 价格 + 单号（层次分行）"""
@@ -235,6 +237,166 @@ def render_home(ctx: dict[str, Any]) -> None:
 
                 _refresh_hall_card()
                 ui.timer(HallPoller.INTERVAL, _refresh_hall_card)
+
+            # 鸣潮今日：库街区 token 查询体力/活跃度/结晶单质（抓包粘贴 token 即用）
+            with ui.element('div').classes('card'):
+                wuwa_head = ui.element('div').classes('card-head')
+                with wuwa_head:
+                    wuwa_title = ui.element('div')
+                    with wuwa_title:
+                        card_head('鸣潮今日', 'sports_esports', '未配置')
+                    ui.element('div').classes('spacer')
+                    ui.button(icon='settings', on_click=lambda: wuwa_dlg.open()) \
+                        .props('flat dense no-caps size=sm').classes('btn-ghost')
+                wuwa_box = ui.element('div').classes('list')
+
+                wuwa_state: dict[str, Any] = {'snap': None, 'data': None, 'err': ''}
+
+                def _fmt_full(ts: int) -> str:
+                    """回满时间戳 → 「x小时y分后满」；已满/无期限返回空。"""
+                    if not ts:
+                        return ''
+                    left = ts - int(time.time())
+                    if left <= 0:
+                        return '已回满'
+                    h, m = left // 3600, (left % 3600) // 60
+                    return f'{h}小时{m:02d}分后满' if h else f'{m}分钟后满'
+
+                def _render_wuwa() -> None:
+                    data = wuwa_state['data']
+                    err = wuwa_state['err']
+                    snap = repr((data, err))
+                    if snap == wuwa_state['snap']:
+                        return
+                    wuwa_state['snap'] = snap
+                    wuwa_box.clear()
+                    with wuwa_box:
+                        token = str(SETTINGS.get('wuwa_token') or '')
+                        if not token and not data:
+                            empty_state('右上角设置按钮粘贴库街区 token', 'vpn_key')
+                        elif err and not data:
+                            empty_state(err, 'error')
+                        elif data:
+                            energy = data['energy']
+                            rows = [
+                                ('local_fire_department', '结晶波片（体力）',
+                                 f'{energy["cur"]} / {energy["total"]}',
+                                 _fmt_full(energy['refresh'])),
+                                ('battery_charging_full', '结晶单质',
+                                 f'{data["store"]["cur"]} / {data["store"]["total"]}', ''),
+                                ('task_alt', '每日活跃度',
+                                 f'{data["liveness"]["cur"]} / {data["liveness"]["total"]}',
+                                 '已满' if data['liveness']['cur'] >= data['liveness']['total']
+                                 and data['liveness']['total'] else ''),
+                            ]
+                            for icon, name, value, tail in rows:
+                                with ui.element('div').classes('list-item'):
+                                    ui.icon(icon).style('font-size:18px;opacity:.75')
+                                    with ui.element('div').classes('list-main'):
+                                        ui.label(name).classes('list-title')
+                                        if tail:
+                                            ui.label(tail).classes('list-sub')
+                                    ui.label(value).classes('list-tag')
+                            if err:  # 上次刷新失败但仍展示旧数据
+                                ui.label(f'刷新失败：{err}').classes('list-sub') \
+                                    .style('color:var(--pill-danger);padding:4px 8px')
+                    # 标题：角色名 / 签到状态 / 错误摘要
+                    wuwa_title.clear()
+                    with wuwa_title:
+                        if data:
+                            card_head('鸣潮今日', 'sports_esports',
+                                      f'{data["role"]} · '
+                                      + ('已签到' if data['sign_in'] else '今日未签到'))
+                        elif err:
+                            card_head('鸣潮今日', 'sports_esports', err[:18])
+                        else:
+                            card_head('鸣潮今日', 'sports_esports', '未配置')
+
+                def _fetch_wuwa() -> None:
+                    token = str(SETTINGS.get('wuwa_token') or '')
+                    if not token:
+                        wuwa_state['data'], wuwa_state['err'] = None, ''
+                        _render_wuwa()
+                        return
+                    result: dict[str, Any] = {}
+
+                    def _work() -> None:
+                        try:
+                            result['data'] = fetch_widget(token)
+                        except WuwaError as exc:
+                            result['err'] = str(exc)
+                        except Exception as exc:  # noqa: BLE001 - 兜底不让线程崩
+                            result['err'] = f'未知错误：{exc}'
+
+                    threading.Thread(target=_work, daemon=True).start()
+
+                    def _apply() -> None:
+                        if 'data' not in result and 'err' not in result:
+                            return  # 还在请求中，下一轮再看
+                        wuwa_state['data'] = result.get('data')
+                        wuwa_state['err'] = str(result.get('err') or '')
+                        _render_wuwa()
+
+                    ui.timer(0.8, _apply, once=True)
+
+                _fetch_wuwa()
+                ui.timer(60, _fetch_wuwa)  # 每分钟刷新（含倒计时推进）
+
+            # token 配置弹窗（卡片右上角齿轮打开）
+            with ui.dialog() as wuwa_dlg, ui.card().style('min-width:420px'):
+                ui.label('库街区 token').classes('card-title').style('margin-bottom:4px')
+                ui.label('手机抓包库街区 APP（过滤 api.kurobbs.com），'
+                         '复制任意请求头里 eyJ 开头的 token 粘贴到这里').classes('card-hint') \
+                    .style('margin-bottom:8px')
+                token_input = ui.input(placeholder='eyJhbGciOiJIUzI1NiJ9...',
+                                       value=str(SETTINGS.get('wuwa_token') or '')) \
+                    .classes('w-full').props('outlined dense')
+                test_result = ui.label('').style('font-size:12px;min-height:16px')
+
+                def _save_token() -> None:
+                    SETTINGS['wuwa_token'] = str(token_input.value or '').strip()
+                    save_settings()
+                    wuwa_state['data'], wuwa_state['err'], wuwa_state['snap'] = None, '', None
+                    _fetch_wuwa()
+                    _fast_notify('已保存，正在验证…', type='info')
+                    wuwa_dlg.close()
+
+                def _test_token() -> None:
+                    token = str(token_input.value or '').strip()
+                    if not token:
+                        test_result.style('color:var(--pill-warn)').set_text('请先粘贴 token')
+                        return
+                    test_result.style('opacity:.6').set_text('验证中…')
+                    holder: dict[str, Any] = {}
+
+                    def _work() -> None:
+                        try:
+                            holder['data'] = fetch_widget(token)
+                        except WuwaError as exc:
+                            holder['err'] = str(exc)
+                        except Exception as exc:  # noqa: BLE001
+                            holder['err'] = f'未知错误：{exc}'
+
+                    threading.Thread(target=_work, daemon=True).start()
+
+                    def _show() -> None:
+                        if not holder:
+                            ui.timer(0.5, _show, once=True)
+                            return
+                        if 'err' in holder:
+                            test_result.style('color:var(--pill-danger)') \
+                                .set_text(f'失败：{holder["err"]}')
+                        else:
+                            d = holder['data']
+                            test_result.style('color:var(--pill-ok)') \
+                                .set_text(f'成功：{d["role"]} 体力 {d["energy"]["cur"]}/{d["energy"]["total"]}')
+
+                    ui.timer(0.5, _show, once=True)
+
+                with ui.row().classes('w-full justify-end').style('margin-top:8px'):
+                    ui.button('验证', on_click=_test_token).props('flat no-caps')
+                    ui.button('保存', icon='check', on_click=_save_token) \
+                        .props('unelevated no-caps')
 
             # 微信监听日志：后台命中订单卡片时记录的时间 + 群名 + 消息原文；
             # 卡片右上角的「监听」开关就是监听启动按钮（设置页只留过滤条件配置）
