@@ -300,7 +300,9 @@ def render_home(ctx: dict[str, Any]) -> None:
                             return
                         cached = read_signin_cache(token)
                         if cached and cached.get('signed'):
-                            _fast_notify('今日已签到', type='info')
+                            rewards = list(cached.get('rewards') or [])
+                            extra = ' ' + '、'.join(rewards[:3]) if rewards else ''
+                            _fast_notify(f'今日已签到{extra}', type='info')
                             return
                         _fast_notify('签到中…', type='info')
                         result: dict[str, Any] = {}

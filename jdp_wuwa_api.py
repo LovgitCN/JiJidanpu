@@ -274,7 +274,9 @@ def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str,
         raise WuwaError('未配置库街区 token')
     cached = read_signin_cache(token)
     if cached and cached.get('signed'):
-        return {'msg': '今日已签到', 'rewards': [], 'cached': True}
+        # 今日已签：返回缓存里的奖励明细，让 UI 也能展示「获得了什么」
+        return {'msg': '今日已签到', 'rewards': list(cached.get('rewards') or []),
+                'cached': True}
 
     info = get_signin_info(token, role_id, server_id, user_id)
     if info['signed']:

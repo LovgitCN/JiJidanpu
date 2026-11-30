@@ -162,6 +162,11 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             for index, acc in enumerate(accs):
                 text = _signin_label(acc['token'])
                 done = text.startswith('已签到')
+                # 已签的行显示今日获得的奖励明细（读签到缓存）
+                if done:
+                    sign = read_signin_cache(acc['token'])
+                    rewards = list((sign or {}).get('rewards') or [])
+                    text = '已签到' + (' · ' + '、'.join(rewards[:3]) if rewards else '')
                 with ui.element('div').classes('list-item'):
                     ui.icon('check_circle' if done else 'radio_button_unchecked') \
                         .style('font-size:18px;opacity:.8;'
