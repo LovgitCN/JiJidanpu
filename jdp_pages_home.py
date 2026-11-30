@@ -247,15 +247,37 @@ def render_home(ctx: dict[str, Any]) -> None:
                     with wuwa_title:
                         card_head('鸣潮今日', 'sports_esports', '未登录')
                     ui.element('div').classes('spacer')
-                    ui.button(icon='refresh', on_click=lambda: _fetch_wuwa(force=True)) \
+                    # 刷新按钮带 30s 冷却（防连点）：冷却期点击弹剩余秒数提示
+                    wuwa_refresh = {'until': 0.0}
+                    wuwa_refresh_btn = ui.button(
+                        icon='refresh', on_click=lambda: _refresh_wuwa()) \
                         .props('flat dense no-caps size=sm').classes('btn-ghost') \
                         .tooltip('刷新（更新缓存文件）')
+
+                    def _refresh_wuwa() -> None:
+                        left = wuwa_refresh['until'] - time.time()
+                        if left > 0:
+                            _fast_notify(f'刷新太快啦，{int(left) + 1} 秒后再试',
+                                         type='warning')
+                            return
+                        wuwa_refresh['until'] = time.time() + 30
+                        _fetch_wuwa(force=True)
+
+                    def _cd_tick() -> None:
+                        left = wuwa_refresh['until'] - time.time()
+                        if left > 0:
+                            wuwa_refresh_btn.disable().tooltip(
+                                f'冷却中（{int(left) + 1}s）')
+                        else:
+                            wuwa_refresh_btn.enable()
+
                     ui.button(icon='dashboard', on_click=lambda: ctx['switch']('wuwa')) \
                         .props('flat dense no-caps size=sm').classes('btn-ghost') \
                         .tooltip('打开鸣潮页（多账号 / 签到 / 全部数据）')
                     ui.button(icon='person_add', on_click=lambda: open_wuwa_login()) \
                         .props('flat dense no-caps size=sm').classes('btn-ghost') \
                         .tooltip('添加库街区账号')
+                ui.timer(1, _cd_tick)
                 wuwa_box = ui.element('div').classes('list')
 
                 wuwa_state: dict[str, Any] = {'snap': None, 'data': None, 'err': ''}

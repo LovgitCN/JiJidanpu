@@ -157,6 +157,13 @@ def build(page_key: str) -> None:
     if page_key not in RENDERERS:
         page_key = 'home'
 
+    # 本次运行首次进界面时，后台静默刷新一次库街区缓存（有缓存则跳过）
+    try:
+        import jdp_wuwa_api as _wuwa  # noqa: PLC0415
+        _wuwa.auto_refresh_once()
+    except Exception:  # noqa: BLE001
+        pass
+
     ui.add_head_html(appearance_head())
     # Quasar 深浅模式跟随主题设置（影响内置组件的下拉、开关等默认配色）
     ui.dark_mode(str(SETTINGS.get('theme') or 'dark') != 'light')

@@ -263,9 +263,26 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             with data_title:
                 card_head('今日数据', 'monitoring', '当前账号')
             ui.element('div').classes('spacer')
-            ui.button(icon='refresh', on_click=lambda: _fetch_data(force=True)) \
+            # 刷新按钮带 30s 冷却（防连点）：冷却期点击弹剩余秒数提示
+            refresh_state = {'until': 0.0}
+            refresh_btn = ui.button(icon='refresh', on_click=_refresh_now) \
                 .props('flat dense no-caps size=sm').classes('btn-ghost') \
                 .tooltip('刷新（更新缓存文件）')
+
+            def _refresh_now() -> None:
+                left = refresh_state['until'] - time.time()
+                if left > 0:
+                    _fast_notify(f'刷新太快啦，{int(left) + 1} 秒后再试', type='warning')
+                    return
+                refresh_state['until'] = time.time() + 30
+                _fetch_data(force=True)
+
+            def _cd_tick() -> None:
+                left = refresh_state['until'] - time.time()
+                if left > 0:
+                    refresh_btn.disable().tooltip(f'冷却中（{int(left) + 1}s）')
+                else:
+                    refresh_btn.enable()
         data_box = ui.element('div').style(
             'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
             'padding:10px 12px')
@@ -356,4 +373,5 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             _render_data()
 
     ui.timer(60, _redraw)
+    ui.timer(1, _cd_tick)         # 刷新按钮 30s 冷却恢复
     ui.timer(0.5, _poll_pending)  # 常驻轮询：后台任务结果回 UI 线程（构建时创建）

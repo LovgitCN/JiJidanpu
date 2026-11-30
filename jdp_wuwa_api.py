@@ -9,6 +9,7 @@ token 来自手机验证码登录（JWT，被顶号或重新登录才会失效�
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from typing import Any
@@ -21,6 +22,7 @@ API_URL = 'https://api.kurobbs.com/gamer/widget/game3/getData'
 SMS_URL = 'https://api.kurobbs.com/user/getSmsCode'
 LOGIN_URL = 'https://api.kurobbs.com/user/sdkLogin'
 SIGNIN_URL = 'https://api.kurobbs.com/encourage/signIn/v2'
+SIGNIN_INFO_URL = 'https://api.kurobbs.com/encourage/signIn/initSignInV2'
 TIMEOUT = 10
 
 
@@ -188,45 +190,105 @@ def fetch_widget(token: str) -> dict[str, Any]:
     }
 
 
-def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
-    """库街区游戏签到（/encourage/signIn/v2，库街区 APP「每日签到」同款）。
-
-    需要 widget 数据里的角色三件套（roleId/serverId/userId）。返回 {msg, rewards}。
-    """
-    if not token:
-        raise WuwaError('未配置库街区 token')
-    if not (role_id and server_id and user_id):
-        raise WuwaError('缺少角色信息，请先刷新数据再签到')
-    month = time.strftime('%m')
+def _signin_post(token: str, url: str, extra: dict[str, str]) -> dict[str, Any]:
+    """签到相关接口公共封装（参数错误/风控/token 失效统一转 WuwaError）。"""
     try:
-        resp = requests.post(SIGNIN_URL, headers=_headers(token), timeout=TIMEOUT,
-                             data={'gameId': 3, 'serverId': server_id,
-                                   'roleId': role_id, 'userId': user_id,
-                                   'reqMonth': month})
+        resp = requests.post(url, headers=_headers(token), timeout=TIMEOUT,
+                             data={'gameId': 3, **extra})
         resp.raise_for_status()
         payload = resp.json()
     except requests.RequestException as exc:
         raise WuwaError(f'网络请求失败：{exc}') from exc
     except ValueError as exc:
         raise WuwaError(f'返回内容不是 JSON：{resp.text[:120]}') from exc
-
     code = payload.get('code')
     if code == 220:
         raise WuwaError('token 已失效，请重新登录该账号')
+    return payload
+
+
+def get_signin_info(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
+    """查询签到状态 + 本月奖励配置（goodsId→名称映射）。
+
+    返回 {signed: bool, goods: {goodsId: {'name','num','url'}}}。
+    """
+    payload = _signin_post(token, SIGNIN_INFO_URL,
+                           {'serverId': server_id, 'roleId': role_id, 'userId': user_id})
+    if payload.get('code') != 200:
+        raise WuwaError(f'查询签到状态失败：{payload.get("msg") or payload.get("code")}')
+    data = payload.get('data') if isinstance(payload.get('data'), dict) else {}
+    goods: dict[str, dict[str, Any]] = {}
+    for item in (data.get('signInGoodsConfigs') or []):
+        if isinstance(item, dict) and item.get('goodsId') is not None:
+            goods[str(item['goodsId'])] = {
+                'name': str(item.get('goodsName') or '签到奖励'),
+                'num': int(item.get('goodsNum') or 1),
+                'url': str(item.get('goodsUrl') or ''),
+            }
+    return {'signed': bool(data.get('isSigIn')), 'goods': goods}
+
+
+def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
+    """库街区游戏签到（/encourage/signIn/v2，库街区 APP「每日签到」同款）。
+
+    先查签到配置拿奖励名称映射，未签到才发签到请求，返回 {msg, rewards}。
+    """
+    if not token:
+        raise WuwaError('未配置库街区 token')
+    if not (role_id and server_id and user_id):
+        raise WuwaError('缺少角色信息，请先刷新数据再签到')
+
+    info = get_signin_info(token, role_id, server_id, user_id)
+    if info['signed']:
+        return {'msg': '今日已签到', 'rewards': []}
+
+    month = time.strftime('%m')
+    payload = _signin_post(token, SIGNIN_URL,
+                           {'serverId': server_id, 'roleId': role_id,
+                            'userId': user_id, 'reqMonth': month})
+    code = payload.get('code')
     if code == 1511:
         return {'msg': '今日已签到', 'rewards': []}
     if code not in (0, 200):
         raise WuwaError(f'签到失败：{payload.get("msg") or code}')
 
     result = payload.get('data') if isinstance(payload.get('data'), dict) else {}
+    goods_map = info['goods']
     rewards = []
-    for item in (result.get('goodsList') or result.get('gainVoList') or []):
-        if isinstance(item, dict):
-            name = str(item.get('goodsName') or item.get('rewardName')
-                       or item.get('name') or '奖励')
-            count = item.get('count') or item.get('num') or 1
-            rewards.append(f'{name}×{count}')
+    for item in (result.get('todayList') or []):
+        if not isinstance(item, dict) or item.get('goodsId') is None:
+            continue
+        meta = goods_map.get(str(item['goodsId'])) or {}
+        name = str(meta.get('name') or '签到奖励')
+        num = int(item.get('goodsNum') or meta.get('num') or 1)
+        rewards.append(f'{name}×{num}')
     return {'msg': '签到成功', 'rewards': rewards}
+
+
+_auto_refreshed: set[str] = set()
+
+
+def auto_refresh_once() -> None:
+    """本次应用运行期间自动刷新一次所有账号的缓存（启动时调用，静默执行）。
+
+    只在缓存里没有任何该账号数据时才发请求，之后完全靠手动刷新按钮。
+    """
+    accs = get_accounts()
+    todo = [a['token'] for a in accs
+            if a['token'] not in _auto_refreshed and not read_cache(a['token'])]
+    for token in todo:
+        _auto_refreshed.add(token)
+    if not todo:
+        return
+
+    def _work() -> None:
+        for token in todo:
+            try:
+                refresh_widget(token)
+            except Exception:  # noqa: BLE001 - 静默：失败等用户手动刷新
+                pass
+
+    threading.Thread(target=_work, daemon=True).start()
 
 
 # --------------------------------------------------------------------------- #
