@@ -34,7 +34,7 @@ def _fmt_full(ts: int, cur: int = 0, total: int = 0) -> str:
     if not ts:
         return ''
     if total and cur >= total:
-        return '已回满'
+        return ''  # 已回满无需文案
     left = ts - int(time.time())
     if left <= 0:
         return ''  # 时间戳已过期且未满（电台等无意义的 refresh）不显示
@@ -55,15 +55,28 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
         return acc['name'] or f'账号{index + 1}'
 
     # ------------------------------------------------------------------ #
-    # 账号管理卡
+    # 账号管理 + 每日签到：同一行左右两列并排
     # ------------------------------------------------------------------ #
-    acc_head = ui.element('div').classes('card-head')
-    with acc_head:
-        acc_title = ui.element('div')
-        with acc_title:
-            card_head('账号管理', 'manage_accounts', '0 个账号')
-        ui.element('div').classes('spacer')
-    acc_box = ui.element('div').classes('list')
+    with ui.element('div').style('display:grid;grid-template-columns:repeat(2,minmax(0,1fr));'
+                                 'gap:18px;align-items:start'):
+        with ui.element('div').classes('card'):
+            acc_head = ui.element('div').classes('card-head')
+            with acc_head:
+                acc_title = ui.element('div')
+                with acc_title:
+                    card_head('账号管理', 'manage_accounts', '0 个账号')
+                ui.element('div').classes('spacer')
+            acc_box = ui.element('div').classes('list')
+        with ui.element('div').classes('card'):
+            signin_head = ui.element('div').classes('card-head')
+            with signin_head:
+                signin_title = ui.element('div')
+                with signin_title:
+                    card_head('每日签到', 'task_alt', '库街区社区签到')
+                ui.element('div').classes('spacer')
+                ui.button('一键全部签到', icon='done_all', on_click=lambda: _sign_all()) \
+                    .props('flat dense no-caps').classes('btn-ghost')
+            signin_box = ui.element('div').classes('list')
 
     def _refresh_accounts() -> None:
         accs = get_accounts()
@@ -132,20 +145,6 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
     _add_btn.tooltip('添加账号（手机验证码登录）')
     _add_btn.move(acc_head)  # 挂到账号管理卡头部右上角
     _refresh_accounts()
-
-    # ------------------------------------------------------------------ #
-    # 每日签到卡
-    # ------------------------------------------------------------------ #
-    with ui.element('div').classes('card'):
-        signin_head = ui.element('div').classes('card-head')
-        with signin_head:
-            signin_title = ui.element('div')
-            with signin_title:
-                card_head('每日签到', 'task_alt', '库街区社区签到')
-            ui.element('div').classes('spacer')
-            ui.button('一键全部签到', icon='done_all', on_click=lambda: _sign_all()) \
-                .props('flat dense no-caps').classes('btn-ghost')
-        signin_box = ui.element('div').classes('list')
 
     def _signin_label(token: str) -> str:
         return str(state['signin'].get(token) or '…')
@@ -356,11 +355,14 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                                                  'justify-content:space-between'):
                         ui.label(bar['name']).style(
                             'font-size:13px;font-weight:600;color:var(--item)')
-                        ui.label(f'{bar["cur"]} / {bar["total"]}') \
+                        # 无上限的项（如电台等级）只显示当前值
+                        ui.label(str(bar['cur']) if not bar['total']
+                                 else f'{bar["cur"]} / {bar["total"]}') \
                             .style('font-size:12px;opacity:.75')
-                    ui.linear_progress(value=ratio, show_value=False) \
-                        .style('width:100%;height:6px;border-radius:4px;'
-                               'margin-top:7px;overflow:hidden')
+                    if bar['total']:  # 无上限不画进度条
+                        ui.linear_progress(value=ratio, show_value=False) \
+                            .style('width:100%;height:6px;border-radius:4px;'
+                                   'margin-top:7px;overflow:hidden')
                     if tail:
                         ui.label(tail).style('font-size:11px;opacity:.6;margin-top:5px')
 
