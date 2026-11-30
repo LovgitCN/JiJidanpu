@@ -174,33 +174,49 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                         .props('flat dense no-caps').classes('btn-ghost') \
                         .props('disabled' if done else '')
 
-    def _sign_one(token: str, index: int) -> None:
-        state['signin'][token] = '签到中…'
-        _refresh_signin_rows()
-        result: dict[str, Any] = {}
+    # ------------------------------------------------------------------ #
+    # 后台任务执行器：fn() 在线程里跑，结果由页面级常驻轮询 timer 在 UI 线程
+    # 消费。绝不在点击回调里创建 ui.timer —— 点击回调的槽位绑在触发按钮上，
+    # 按钮被列表重建删掉后再建元素会抛 "parent element deleted"。
+    # ------------------------------------------------------------------ #
+    pending: dict[str, dict[str, Any]] = {}
+
+    def _bg_run(fn, done) -> None:  # noqa: ANN001 - 通用后台执行
+        key = f'k{time.time()}_{id(fn)}'
+        holder: dict[str, Any] = {'done': done}
+        pending[key] = holder
 
         def _work() -> None:
             try:
-                result['res'] = sign_in(token)
+                holder['ok'] = fn()
             except WuwaError as exc:
-                result['err'] = str(exc)
+                holder['err'] = str(exc)
             except Exception as exc:  # noqa: BLE001
-                result['err'] = f'未知错误：{exc}'
+                holder['err'] = f'未知错误：{exc}'
 
         threading.Thread(target=_work, daemon=True).start()
 
-        def _apply() -> None:
-            if not result:
-                ui.timer(0.6, _apply, once=True)
-                return
+    def _poll_pending() -> None:
+        for key in list(pending):
+            holder = pending[key]
+            if 'ok' not in holder and 'err' not in holder:
+                return  # 有任务未完成，等下一轮（串行消费避免重入）
+            pending.pop(key)
+            holder['done'](holder.get('ok'), str(holder.get('err') or ''))
+
+    def _sign_one(token: str, index: int) -> None:
+        state['signin'][token] = '签到中…'
+        _refresh_signin_rows()
+
+        def _apply(result: Any, err: str) -> None:
             accs = get_accounts()
             name = next((_acc_label(a, i) for i, a in enumerate(accs)
                          if a['token'] == token), '账号')
-            if 'err' in result:
-                state['signin'][token] = f'失败：{result["err"]}'
-                _fast_notify(f'{name} 签到失败：{result["err"]}', type='negative')
+            if err:
+                state['signin'][token] = f'失败：{err}'
+                _fast_notify(f'{name} 签到失败：{err}', type='negative')
             else:
-                res = result['res']
+                res = result
                 extra = f'（连签 {res["days"]} 天）' if res.get('days') else ''
                 if res['rewards']:
                     extra += ' ' + '、'.join(res['rewards'][:3])
@@ -208,10 +224,9 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     else '已签到'
                 _fast_notify(f'{name} {res["msg"]}{extra}', type='positive')
             _refresh_signin_rows()
-            state['data'], state['err'], state['snap'] = None, '', None
-            _fetch_data()  # 签到状态变化 → 刷新当前账号数据
+            _fetch_data(force=True)  # 签到状态变化 → 刷新当前账号数据
 
-        ui.timer(0.6, _apply, once=True)
+        _bg_run(lambda: sign_in(token), _apply)
 
     def _sign_all() -> None:
         accs = get_accounts()
@@ -244,37 +259,23 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             return
         if not force and state['data'] and time.time() - state['data'].get('fetch_time', 0) < 30:
             return  # 30 秒内已有数据，避免重复请求（定时器+签到后都会调）
-        result: dict[str, Any] = {}
 
-        def _work() -> None:
-            try:
-                result['data'] = fetch_widget(token)
-            except WuwaError as exc:
-                result['err'] = str(exc)
-            except Exception as exc:  # noqa: BLE001
-                result['err'] = f'未知错误：{exc}'
-
-        threading.Thread(target=_work, daemon=True).start()
-
-        def _apply() -> None:
-            if not result:
-                ui.timer(0.8, _apply, once=True)
-                return
-            state['data'] = result.get('data')
-            state['err'] = str(result.get('err') or '')
+        def _apply(result: Any, err: str) -> None:
+            state['data'] = result
+            state['err'] = err
             # 顺手更新签到状态（widget 里有 hasSignIn）与未命名账号的角色名
-            if state['data']:
+            if result:
                 for acc in get_accounts():
                     if acc['token'] == token:
                         state['signin'].setdefault(
-                            token, '已签到' if state['data']['sign_in'] else '未签到')
+                            token, '已签到' if result['sign_in'] else '未签到')
                         if not acc['name']:
-                            save_account(token, state['data']['role'])
+                            save_account(token, result['role'])
                             _refresh_accounts()
                 _refresh_signin_rows()
             _render_data()
 
-        ui.timer(0.8, _apply, once=True)
+        _bg_run(lambda: fetch_widget(token), _apply)
 
     def _render_data() -> None:
         data = state['data']
@@ -320,4 +321,5 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
 
     _refresh_signin_rows()
     _fetch_data()
-    ui.timer(60, _fetch_data)  # 每分钟刷新（体力倒计时随数据更新推进）
+    ui.timer(60, _fetch_data)   # 每分钟刷新（体力倒计时随数据更新推进）
+    ui.timer(0.5, _poll_pending)  # 常驻轮询：后台任务结果回 UI 线程（构建时创建）
