@@ -350,8 +350,15 @@ def auto_refresh_once() -> None:
     只在缓存里没有任何该账号数据时才发请求，之后完全靠手动刷新按钮。
     """
     accs = get_accounts()
+
+    def _fresh(token: str) -> bool:
+        """缓存是今天刷新过的才算新鲜（隔夜缓存跨天后照样自动刷新）。"""
+        saved = (read_cache(token) or {}).get('saved_at') or 0
+        return bool(saved) and time.strftime(
+            '%Y-%m-%d', time.localtime(saved)) == time.strftime('%Y-%m-%d')
+
     todo = [a['token'] for a in accs
-            if a['token'] not in _auto_refreshed and not read_cache(a['token'])]
+            if a['token'] not in _auto_refreshed and not _fresh(a['token'])]
     for token in todo:
         _auto_refreshed.add(token)
     if not todo:
