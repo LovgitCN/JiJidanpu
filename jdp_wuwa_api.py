@@ -247,7 +247,8 @@ def get_signin_info(token: str, role_id: str, server_id: str, user_id: str) -> d
 
 def read_signin_cache(token: str) -> dict[str, Any] | None:
     """读今日签到缓存 {signed, rewards}；无记录或记录非今天返回 None（视为未签）。"""
-    cache = read_json(CACHE_FILE)
+    with _CACHE_LOCK:
+        cache = read_json(CACHE_FILE)
     entry = cache.get(_cache_key(token)) if isinstance(cache, dict) else None
     sign = entry.get('signin') if isinstance(entry, dict) else None
     if isinstance(sign, dict) and sign.get('date') == time.strftime('%Y-%m-%d'):
@@ -272,29 +273,50 @@ def signin_state(token: str) -> bool:
 
 
 def write_signin_cache(token: str, signed: bool, rewards: list[str]) -> None:
-    """记录今日签到结果（是否签到 + 获得的奖励明细），按天失效。"""
-    try:
-        cache = read_json(CACHE_FILE)
-        if not isinstance(cache, dict):
-            cache = {}
-        key = _cache_key(token)
-        entry = cache.get(key) if isinstance(cache.get(key), dict) else {}
-        entry['signin'] = {'date': time.strftime('%Y-%m-%d'),
-                           'signed': signed, 'rewards': rewards}
-        cache[key] = entry
-        CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
-    except (OSError, ValueError):
-        pass  # 缓存写失败不影响签到本身
+    """记录今日签到结果（是否签到 + 获得的奖励明细），按天失效。
+
+    合并写入保留 widget 数据，全程持锁防止并发覆盖丢记录——签到记录
+    一旦丢失界面会显示未签，重复触发会再发签到请求。
+    """
+    with _CACHE_LOCK:
+        try:
+            cache = read_json(CACHE_FILE)
+            if not isinstance(cache, dict):
+                cache = {}
+            key = _cache_key(token)
+            entry = cache.get(key) if isinstance(cache.get(key), dict) else {}
+            entry['signin'] = {'date': time.strftime('%Y-%m-%d'),
+                               'signed': signed, 'rewards': rewards}
+            cache[key] = entry
+            CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+        except (OSError, ValueError):
+            pass  # 缓存写失败不影响签到本身
+
+
+_CACHE_LOCK = threading.Lock()  # wuwa_cache.json 读-改-写互斥（并发覆盖会丢签到记录）
+_SIGNING: set[str] = set()  # 签到进行中的 token（防连点/跨页重复触发真实请求）
+_SIGNING_LOCK = threading.Lock()
 
 
 def sign_in_auto(token: str) -> dict[str, Any]:
-    """签到入口（UI 统一调）：自动从缓存取角色三件套，缺了先实时刷一次。"""
-    d = (read_cache(token) or {}).get('data') or {}
-    rid, sid, uid = d.get('role_id'), d.get('server_id'), d.get('user_id')
-    if not (rid and sid and uid):
-        d = refresh_widget(token)
-        rid, sid, uid = d['role_id'], d['server_id'], d['user_id']
-    return sign_in(token, rid, sid, uid)
+    """签到入口（UI 统一调）：自动从缓存取角色三件套，缺了先实时刷一次。
+
+    防重入：同一 token 的签到进行中再次调用直接返回提示，不重复发请求。
+    """
+    if token in _SIGNING:
+        return {'msg': '签到进行中，请勿重复点击', 'rewards': []}
+    with _SIGNING_LOCK:
+        _SIGNING.add(token)
+    try:
+        d = (read_cache(token) or {}).get('data') or {}
+        rid, sid, uid = d.get('role_id'), d.get('server_id'), d.get('user_id')
+        if not (rid and sid and uid):
+            d = refresh_widget(token)
+            rid, sid, uid = d['role_id'], d['server_id'], d['user_id']
+        return sign_in(token, rid, sid, uid)
+    finally:
+        with _SIGNING_LOCK:
+            _SIGNING.discard(token)
 
 
 def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str, Any]:
@@ -387,21 +409,31 @@ def _cache_key(token: str) -> str:
 
 def read_cache(token: str) -> dict[str, Any] | None:
     """读某账号的缓存数据（无/损坏返回 None）。"""
-    cache = read_json(CACHE_FILE)
+    with _CACHE_LOCK:
+        cache = read_json(CACHE_FILE)
     entry = cache.get(_cache_key(token)) if isinstance(cache, dict) else None
     return entry if isinstance(entry, dict) and entry.get('data') else None
 
 
 def write_cache(token: str, data: dict[str, Any]) -> None:
-    """把一次成功的实时查询写进缓存文件（按 token 哈希分账号）。"""
-    try:
-        cache = read_json(CACHE_FILE)
-        if not isinstance(cache, dict):
-            cache = {}
-        cache[_cache_key(token)] = {'data': data, 'saved_at': int(time.time())}
-        CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
-    except (OSError, ValueError):
-        pass  # 缓存写失败不影响主流程
+    """把一次成功的实时查询写进缓存文件（按 token 哈希分账号）。
+
+    合并写入保留同条目下的签到记录，全程持锁——整条替换会把签到记录
+    抹掉，导致界面显示未签、再次触发真实签到请求。
+    """
+    with _CACHE_LOCK:
+        try:
+            cache = read_json(CACHE_FILE)
+            if not isinstance(cache, dict):
+                cache = {}
+            key = _cache_key(token)
+            entry = cache.get(key) if isinstance(cache.get(key), dict) else {}
+            entry['data'] = data
+            entry['saved_at'] = int(time.time())
+            cache[key] = entry
+            CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
+        except (OSError, ValueError):
+            pass  # 缓存写失败不影响主流程
 
 
 def get_widget_cached(token: str) -> dict[str, Any] | None:
