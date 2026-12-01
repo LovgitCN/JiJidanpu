@@ -6,6 +6,7 @@ __pycache__/
 # 打包产物
 build/
 dist/
+*.spec
 
 # 用户数据（登录凭证/订单/设置，绝不入库）
 /*.json
@@ -14,6 +15,7 @@ images/
 order_img/
 backup/
 _tmp_src/
+assets/backgrounds/
 
 # IDE
 .idea/
