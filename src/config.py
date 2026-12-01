@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent  # 源码模式仓库根（config.json 数据文件所在）
 CONFIG_FILE = Path(os.environ.get('JDP_DATA_DIR') or BASE_DIR) / 'config.json'
 
 

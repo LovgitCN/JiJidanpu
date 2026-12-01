@@ -82,8 +82,8 @@ rem ---- External business code: app\ next to the exe (the in-app
 rem ---- updater overwrites ONLY this directory, exe stays untouched) ----
 if exist "dist\JidanpuApp\app" rmdir /S /Q "dist\JidanpuApp\app"
 mkdir "dist\JidanpuApp\app"
-copy /Y "*.py" "dist\JidanpuApp\app\" >nul
-robocopy "ww_manager" "dist\JidanpuApp\app\ww_manager" /E /NFL /NDL /NJH /NJS >nul
+copy /Y "src\*.py" "dist\JidanpuApp\app\" >nul
+robocopy "src\ww_manager" "dist\JidanpuApp\app\ww_manager" /E /NFL /NDL /NJH /NJS >nul
 robocopy "assets" "dist\JidanpuApp\app\assets" /E /XD backgrounds /NFL /NDL /NJH /NJS >nul
 rem ---- app\version.json: git HEAD the in-app updater diffs against ----
 .venv\Scripts\python.exe -c "import json,subprocess,time; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); msg=subprocess.check_output(['git','log','-1','--pretty=%%s'],text=True).strip().splitlines()[0][:60]; open('dist/JidanpuApp/app/version.json','w',encoding='utf-8').write(json.dumps({'sha':sha,'msg':msg,'time':time.strftime('%%Y-%%m-%%d %%H:%%M')},ensure_ascii=False))"

@@ -79,7 +79,10 @@ def has_update() -> dict[str, Any] | None:
 
 
 def _copy_from_zip(zip_path: Path, log: Callable[[str], None]) -> None:
-    """把 zip 里的业务代码覆盖到 app 目录（顶层 *.py + ww_manager + assets）。"""
+    r"""把 zip 里的业务代码覆盖到 app 目录（src\*.py 平铺 + src\ww_manager + assets）。
+
+    仓库里业务代码在 src\ 子目录，app\ 是平铺的：拷贝时去掉 src\ 前缀。
+    """
     app_dir = _app_dir()
     with zipfile.ZipFile(zip_path) as zf:
         names = zf.namelist()
@@ -90,11 +93,16 @@ def _copy_from_zip(zip_path: Path, log: Callable[[str], None]) -> None:
             if not rel or name.endswith('/'):
                 continue
             parts = rel.split('/')
-            # 白名单：顶层 *.py、ww_manager/**、assets/**（背景图是用户数据，跳过）
-            take = ((len(parts) == 1 and rel.endswith('.py'))
-                    or parts[0] == 'ww_manager'
-                    or (parts[0] == 'assets' and 'backgrounds' not in parts))
-            if not take:
+            # 白名单：src/**（去前缀平铺，ww_manager 保持子包）、assets/**（背景
+            # 图 backgrounds 是用户数据，跳过）
+            if parts[0] == 'src' and len(parts) > 1:
+                rel = rel[len('src/'):]          # src\xxx.py → xxx.py
+                parts = parts[1:]
+            elif parts[0] == 'assets' and 'backgrounds' not in parts:
+                pass
+            else:
+                continue
+            if not rel or name.endswith('/'):
                 continue
             target = app_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)

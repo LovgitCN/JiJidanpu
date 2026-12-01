@@ -17,7 +17,7 @@ import random
 from datetime import datetime, timedelta
 
 # ---------- 路径配置 ----------
-BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
 COOKIE_FILE = BASE_DIR / 'jidanpu.json'
 SALARY_FILE = BASE_DIR / 'salary.json'
 IOG_FILE = BASE_DIR / 'iog.json'

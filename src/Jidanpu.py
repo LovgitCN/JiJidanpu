@@ -10,7 +10,7 @@ import sys
 import config  # 账号配置（从 config.json 或环境变量读取，禁止硬编码）
 
 # --------路径配置---------
-BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent #脚本所在根目录（打包后= exe 所在目录）
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent #数据根目录（源码= 仓库根，打包= exe 所在目录）
 COOKIE_FILE = BASE_DIR / "jidanpu.json" #登录cookie所在
 SALARY_FILE = BASE_DIR / "salary.json" #工资信息
 IOG_FILE = BASE_DIR / "iog.json" #大厅订单

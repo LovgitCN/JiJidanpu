@@ -12,12 +12,13 @@ from typing import Any
 # 路径与常量
 # --------------------------------------------------------------------------- #
 # 数据目录：可用环境变量 JDP_DATA_DIR 覆盖（run.bat 用它让源码模式与打包版共用
-# D:\JidanpuApp 里的一份数据，避免两边数据分叉）；默认打包取 exe 所在目录，源码取项目根
+# D:\JidanpuApp 里的一份数据，避免两边数据分叉）；默认打包取 exe 所在目录，
+# 源码取仓库根（本文件在 src\ 里，上一级就是根）
 BASE_DIR = Path(os.environ.get('JDP_DATA_DIR') or (
     Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False)
-    else Path(__file__).resolve().parent))
+    else Path(__file__).resolve().parent.parent))
 # 业务代码目录：打包版外置在 exe 旁的 app\（引导器已设 JDP_APP_DIR），更新包
-# 只覆盖这个目录、exe 本体不动；源码模式就是项目根目录
+# 只覆盖这个目录、exe 本体不动；源码模式就是 src\ 目录
 APP_DIR = Path(os.environ.get('JDP_APP_DIR') or (
     BASE_DIR / 'app' if getattr(sys, 'frozen', False)
     else Path(__file__).resolve().parent))

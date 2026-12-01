@@ -17,10 +17,10 @@ from bs4 import BeautifulSoup
 import auth  # 复用项目登录模块（cookie 与 UI 共享 jidanpu.json）
 
 # --------路径配置---------
-# 打包模式（--fetch-img 子进程经 runpy 执行）下 __file__ 指向 _internal 临时目录，
-# 必须以 exe 所在目录为根，图片/数据文件才能与 UI 共享
+# 打包模式（--fetch-img 子进程经 runpy 执行）下以 exe 所在目录为根，
+# 图片/数据文件才能与 UI 共享；源码模式本文件在 src\ 里，数据在仓库根
 BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) \
-    else Path(__file__).resolve().parent
+    else Path(__file__).resolve().parent.parent
 IOG_FILE = BASE_DIR / 'iog.json'                    # 抢单大厅数据（轮询器/爬虫写入）
 IMG_DIR = BASE_DIR / 'images'                       # 图片保存根目录
 

@@ -22,7 +22,9 @@ multiprocessing.freeze_support()
 
 EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) \
     else Path(__file__).resolve().parent
-APP_DIR = Path(os.environ.get('JDP_APP_DIR') or EXE_DIR / 'app')
+# 打包版业务代码在 exe 旁 app\；源码模式（本文件在仓库根）在 src\
+APP_DIR = Path(os.environ.get('JDP_APP_DIR')
+               or EXE_DIR / ('app' if getattr(sys, 'frozen', False) else 'src'))
 
 if not (APP_DIR / 'Jidanpu_UI.py').exists():
     # app 目录缺失（绿色安装只拷了 exe，或更新被杀软隔离）：给出明确指引
