@@ -139,10 +139,14 @@ def apply_update(log: Callable[[str], None]) -> None:
 
 
 def restart_app() -> None:
-    """延迟 2 秒重启 exe（先退出当前进程释放单实例互斥体，新进程才起得来）。"""
+    """延迟 2 秒重启 exe（先退出当前进程释放单实例互斥体，新进程才起得来）。
+
+    必须用单一字符串命令：列表形式会经 list2cmdline 给整串加引号转义，
+    cmd /c 解析时把 start "" 的空标题引号剥坏，变成打开 '\\' 弹系统错误框。
+    """
     exe = Path(sys.executable) if getattr(sys, 'frozen', False) else None
     if not exe:
         return
     subprocess.Popen(
-        ['cmd', '/c', f'timeout /t 2 /nobreak >nul & start "" "{exe}"'],
+        f'cmd /c timeout /t 2 /nobreak >nul & start "" "{exe}"',
         creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
