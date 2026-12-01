@@ -16,6 +16,11 @@ from typing import Any
 BASE_DIR = Path(os.environ.get('JDP_DATA_DIR') or (
     Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False)
     else Path(__file__).resolve().parent))
+# 业务代码目录：打包版外置在 exe 旁的 app\（引导器已设 JDP_APP_DIR），更新包
+# 只覆盖这个目录、exe 本体不动；源码模式就是项目根目录
+APP_DIR = Path(os.environ.get('JDP_APP_DIR') or (
+    BASE_DIR / 'app' if getattr(sys, 'frozen', False)
+    else Path(__file__).resolve().parent))
 COOKIE_FILE = BASE_DIR / 'jidanpu.json'
 ORDER_FILE = BASE_DIR / 'order.json'
 IOG_FILE = BASE_DIR / 'iog.json'
@@ -25,8 +30,8 @@ INFO_FILE = BASE_DIR / 'my_info.json'
 SALARY_FILE = BASE_DIR / 'salary.json'
 BILL_FILE = BASE_DIR / 'bill_summary.json'  # 在线清算汇总（最近一条打款记录）
 ORDER_STAT_FILE = BASE_DIR / 'my_order_stat.json'  # 我的订单汇总（接单总价 TotalRecFee，Jidanpu_new 写入）
-CRAWLER_SCRIPT = BASE_DIR / 'Jidanpu.py'
-IMG_SCRIPT = BASE_DIR / 'get_img.py'
+CRAWLER_SCRIPT = APP_DIR / 'Jidanpu.py'
+IMG_SCRIPT = APP_DIR / 'get_img.py'
 IMG_DIR = BASE_DIR / 'images'                      # 订单图片根目录（get_img.py 写入）
 UPLOAD_LOG_FILE = BASE_DIR / 'upload_history.json'  # 本地上传记录：orderId → [{file_key, src_name, time}]
 WX_LOG_FILE = BASE_DIR / 'wx_watch_log.json'  # 微信监听日志：命中订单卡片的时间+群名+原文

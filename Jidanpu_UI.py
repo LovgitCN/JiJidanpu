@@ -142,6 +142,68 @@ ui.add_head_html(f'<style>{CSS}</style>', shared=True)
 ui.add_head_html(DRAG_JS, shared=True)
 
 # --------------------------------------------------------------------------- #
+# 应用内更新检查（打包版）：后台线程查 GitHub → ui.timer 链轮询取结果 →
+# 弹确认框 → 确认后后台线程下载解包，失败/完成用 ctypes MessageBoxW 提示
+# （回调在后台线程，不能碰 NiceGUI 元素）。
+# --------------------------------------------------------------------------- #
+def _check_app_update(page: Any) -> None:
+    import jdp_updater as _upd  # noqa: PLC0415
+
+    result: dict[str, Any] = {'remote': None, 'err': ''}
+
+    def _work() -> None:
+        try:
+            remote = _upd.has_update()
+        except Exception as exc:  # noqa: BLE001
+            result['err'] = str(exc)
+            return
+        result['remote'] = remote
+
+    threading.Thread(target=_work, daemon=True).start()
+
+    def _do_update(dlg: Any, remote: dict[str, Any]) -> None:
+        dlg.close()
+        ui.notify('正在下载更新，请稍候…', type='info')
+
+        def _apply() -> None:
+            try:
+                _upd.apply_update(lambda m: None)
+            except Exception as exc:  # noqa: BLE001
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0, f'更新失败：{exc}', '应用更新', 0x10)
+                return
+            _upd.restart_app()
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                0, '更新完成，点击确定重启应用。', '应用更新', 0x40)
+            os._exit(0)
+
+        threading.Thread(target=_apply, daemon=True).start()
+
+    def _poll() -> None:
+        if result['remote'] is None and not result['err']:
+            ui.timer(0.5, _poll, once=True)
+            return
+        remote = result['remote']
+        if not remote:
+            return  # 无更新或检查失败：静默
+        with ui.dialog() as dlg, ui.card().style('min-width:420px'):
+            ui.label('发现新版本').classes('card-title')
+            ui.label(f'{remote.get("date", "")} · {remote.get("sha", "")[:7]}') \
+                .classes('card-hint').style('margin-bottom:6px')
+            ui.label(str(remote.get('msg') or '暂无更新说明')) \
+                .style('white-space:pre-wrap; word-break:break-all')
+            with ui.row().classes('w-full justify-end').style('margin-top:12px'):
+                ui.button('下次再说', on_click=dlg.close).classes('btn-ghost')
+                ui.button('立即更新',
+                          on_click=lambda: _do_update(dlg, remote)).classes('btn-primary')
+        dlg.open()
+
+    ui.timer(0.5, _poll, once=True)
+
+
+# --------------------------------------------------------------------------- #
 # 页面骨架
 # --------------------------------------------------------------------------- #
 RENDERERS = {
@@ -191,6 +253,12 @@ def build(page_key: str) -> None:
 
     ui.timer(30, _watch_login_expired)
 
+    # 应用内更新（打包版专用）：启动 6 秒后后台检查 GitHub 新版本，有更新弹
+    # 确认框。整个进程生命周期只检查一次（build 在切页时会重新执行）。
+    if NATIVE and getattr(sys, 'frozen', False) and not globals().get('_UPDATE_CHECKED'):
+        globals()['_UPDATE_CHECKED'] = True
+        ui.timer(6, lambda: _check_app_update(build), once=True)
+
     frameless = NATIVE and str(SETTINGS.get('window_style', 'frameless')) != 'native'
     data = overview()
 
@@ -219,6 +287,13 @@ def build(page_key: str) -> None:
             kv_row('NiceGUI', getattr(nicegui, '__version__', '-'))
             kv_row('Python', sys.version.split()[0])
             kv_row('运行模式', '原生窗口' if NATIVE else '浏览器预览')
+            try:
+                import jdp_updater as _upd  # noqa: PLC0415
+                _cur = _upd.current_commit()
+                if _cur.get('sha'):
+                    kv_row('代码版本', f'{_cur["sha"][:7]}（{_cur.get("time", "")}）')
+            except Exception:  # noqa: BLE001
+                pass
             with ui.row().classes('w-full justify-end').style('margin-top:10px'):
                 ui.button('关闭', on_click=about_dlg.close).classes('btn-ghost')
         about_dlg.open()
@@ -810,24 +885,15 @@ if __name__ == '__main__':
     multiprocessing.freeze_support()
 
     if '--crawl' in sys.argv:
-        # 打包模式的爬虫子进程：在本 exe 进程内执行内嵌的 Jidanpu.py
+        # 爬虫子进程：执行业务代码目录里的 Jidanpu.py（打包版 = exe 旁 app\）
         import runpy
-        if getattr(sys, 'frozen', False):
-            base = Path(getattr(sys, '_MEIPASS', Path(sys.executable).resolve().parent))
-            runpy.run_path(str(base / 'Jidanpu.py'), run_name='__main__')
-        else:
-            runpy.run_path(str(CRAWLER_SCRIPT), run_name='__main__')
+        runpy.run_path(str(CRAWLER_SCRIPT), run_name='__main__')
     elif '--fetch-img' in sys.argv:
-        # 打包模式的图片获取子进程：执行内嵌的 get_img.py（透传订单号参数）
+        # 图片获取子进程：执行业务代码目录里的 get_img.py（透传订单号参数）
         import runpy
         args = [a for a in sys.argv[1:] if a != '--fetch-img']
-        if getattr(sys, 'frozen', False):
-            base = Path(getattr(sys, '_MEIPASS', Path(sys.executable).resolve().parent))
-            script = base / 'get_img.py'
-        else:
-            script = IMG_SCRIPT
-        sys.argv = [str(script)] + args
-        runpy.run_path(str(script), run_name='__main__')
+        sys.argv = [str(IMG_SCRIPT)] + args
+        runpy.run_path(str(IMG_SCRIPT), run_name='__main__')
     else:
         if not _acquire_single_instance():
             try:

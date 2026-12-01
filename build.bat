@@ -5,10 +5,13 @@ rem - windowed: no console window when double-clicking the exe
 rem - add-data nicegui: NiceGUI static assets (page templates / frontend libs)
 rem - icon: egg icon for exe / taskbar / window
 rem - add-data icon.ico: browser tab favicon (read from _MEIPASS at runtime)
-rem - add-data Jidanpu.py / get_img.py / auth.py: embedded crawler scripts
-rem   (the app runs them via its own --crawl argument in a subprocess)
+rem - entry jdp_bootstrap.py: exe bundles ONLY the bootstrapper +
+rem   third-party deps; business code lives in app\ next to the exe,
+rem   so the in-app updater can refresh code without repacking the exe
 rem - collect-all webview/clr_loader/pythonnet: pywebview native window deps
-rem - collect-all schedule/bs4/lxml/pyzbar + hidden config/auth: dynamic imports in crawler
+rem - collect-all schedule/bs4/lxml/pyzbar/rapidocr/onnxruntime/cv2: crawler deps
+rem - hidden-import requests/nicegui/PIL/numpy/fastapi/rich: business deps
+rem   PyInstaller cannot see them (business modules are runpy'd at runtime)
 rem NOTE: this file MUST stay GBK-encoded with CRLF line endings, otherwise cmd
 rem       (codepage 936) mangles the Chinese comments and the build breaks.
 cd /d %~dp0
@@ -39,9 +42,6 @@ set NICEGUI_DIR=.venv\Lib\site-packages\nicegui
   --version-file "assets\version.txt" ^
   --add-data "%NICEGUI_DIR%;nicegui" ^
   --add-data "assets\icon.ico;assets" ^
-  --add-data "Jidanpu.py;." ^
-  --add-data "get_img.py;." ^
-  --add-data "auth.py;." ^
   --collect-all webview ^
   --collect-all clr_loader ^
   --collect-all pythonnet ^
@@ -52,12 +52,16 @@ set NICEGUI_DIR=.venv\Lib\site-packages\nicegui
   --collect-all rapidocr_onnxruntime ^
   --collect-all onnxruntime ^
   --collect-all cv2 ^
-  --hidden-import config ^
-  --hidden-import auth ^
+  --hidden-import requests ^
+  --hidden-import nicegui ^
+  --hidden-import PIL ^
+  --hidden-import numpy ^
+  --hidden-import fastapi ^
+  --hidden-import rich ^
   --hidden-import winotify ^
   --hidden-import pystray ^
   --hidden-import pystray._win32 ^
-  Jidanpu_UI.py
+  jdp_bootstrap.py
 rem ---- Guard: never mirror a broken/partial dist over D:\JidanpuApp ----
 if errorlevel 1 (
   echo.
@@ -74,6 +78,15 @@ if not exist "dist\JidanpuApp\JidanpuApp.exe" (
 rem Critical fix: .NET frozen environment needs loadFromRemoteSources enabled,
 rem otherwise pywebview import clr fails and the window never shows
 copy /Y "%~dp0JidanpuApp.exe.config" "%~dp0dist\JidanpuApp\JidanpuApp.exe.config" >nul
+rem ---- External business code: app\ next to the exe (the in-app
+rem ---- updater overwrites ONLY this directory, exe stays untouched) ----
+if exist "dist\JidanpuApp\app" rmdir /S /Q "dist\JidanpuApp\app"
+mkdir "dist\JidanpuApp\app"
+copy /Y "*.py" "dist\JidanpuApp\app\" >nul
+robocopy "ww_manager" "dist\JidanpuApp\app\ww_manager" /E /NFL /NDL /NJH /NJS >nul
+robocopy "assets" "dist\JidanpuApp\app\assets" /E /XD backgrounds /NFL /NDL /NJH /NJS >nul
+rem ---- app\version.json: git HEAD the in-app updater diffs against ----
+.venv\Scripts\python.exe -c "import json,subprocess,time; sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(); msg=subprocess.check_output(['git','log','-1','--pretty=%%s'],text=True).strip().splitlines()[0][:60]; open('dist/JidanpuApp/app/version.json','w',encoding='utf-8').write(json.dumps({'sha':sha,'msg':msg,'time':time.strftime('%%Y-%%m-%%d %%H:%%M')},ensure_ascii=False))"
 rem ---- Pull live data into the fresh build (all runtime json + images + exports).
 rem ---- Copying whole *.json keeps future new data files safe automatically.
 if exist "%JDP_LIVE%\*.json" copy /Y "%JDP_LIVE%\*.json" "dist\JidanpuApp\" >nul

@@ -1,0 +1,138 @@
+r"""集鸡蛋铺接单助手 · 应用内更新（打包版专用）。
+
+仓库 LovgitCN/JiJidanpu（公开）：启动时对比 GitHub main 分支最新 commit 和
+app\version.json 记录的 commit，有新版就从 codeload 下载源码 zip，覆盖业务
+代码目录 app\，重启生效。exe 本体（引导器 + 三方依赖）不参与更新。
+
+源码模式（D:\GetWeb）不使用本模块——更新自己就是 git pull。
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Callable
+
+import requests
+
+REPO = 'LovgitCN/JiJidanpu'
+COMMITS_API = f'https://api.github.com/repos/{REPO}/commits/main'
+ZIP_URL = f'https://codeload.github.com/{REPO}/zip/refs/heads/main'
+TIMEOUT = 30
+
+
+def _app_dir() -> Path:
+    from jdp_common import APP_DIR  # noqa: PLC0415 - 延迟 import 避免引导期耦合
+    return APP_DIR
+
+
+def _version_file() -> Path:
+    return _app_dir() / 'version.json'
+
+
+def current_commit() -> dict[str, str]:
+    """本地 app 目录的版本信息（无记录返回空 dict）。"""
+    try:
+        data = json.loads(_version_file().read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def check_remote() -> dict[str, Any] | None:
+    """查询远端最新 commit：{'sha','msg','date'}；网络失败返回 None。
+
+    顺带校验仓库可匿名访问（改公开后才启用更新）。
+    """
+    try:
+        resp = requests.get(COMMITS_API, timeout=TIMEOUT,
+                            headers={'Accept': 'application/vnd.github+json'})
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    payload = resp.json() or {}
+    commit = payload.get('commit') or {}
+    return {
+        'sha': str(payload.get('sha') or ''),
+        'msg': str((commit.get('message') or '').splitlines()[0][:60]),
+        'date': time.strftime('%m-%d %H:%M', time.localtime(
+            time.mktime(time.strptime(
+                (commit.get('author') or {}).get('date', '1970-01-01T00:00:00Z')
+                [:19], '%Y-%m-%dT%H:%M:%S')) - 8 * 3600)),
+    }
+
+
+def has_update() -> dict[str, Any] | None:
+    """有可用更新时返回远端信息，否则 None（含网络失败）。"""
+    remote = check_remote()
+    if not remote:
+        return None
+    local = current_commit().get('sha') or ''
+    return None if remote['sha'] == local else remote
+
+
+def _copy_from_zip(zip_path: Path, log: Callable[[str], None]) -> None:
+    """把 zip 里的业务代码覆盖到 app 目录（顶层 *.py + ww_manager + assets）。"""
+    app_dir = _app_dir()
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        root = names[0].split('/')[0]  # GitHub zip 根目录：JiJidanpu-main
+        extracted = 0
+        for name in names:
+            rel = name[len(root) + 1:] if name.startswith(root + '/') else None
+            if not rel or name.endswith('/'):
+                continue
+            parts = rel.split('/')
+            # 白名单：顶层 *.py、ww_manager/**、assets/**（背景图是用户数据，跳过）
+            take = ((len(parts) == 1 and rel.endswith('.py'))
+                    or parts[0] == 'ww_manager'
+                    or (parts[0] == 'assets' and 'backgrounds' not in parts))
+            if not take:
+                continue
+            target = app_dir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(name) as src, open(target, 'wb') as dst:
+                shutil.copyfileobj(src, dst)
+            extracted += 1
+    log(f'已更新 {extracted} 个文件')
+
+
+def apply_update(log: Callable[[str], None]) -> None:
+    r"""下载并应用更新包：覆盖 app\ 目录 + 写 version.json。失败抛异常。"""
+    app_dir = _app_dir()
+    remote = check_remote()
+    if not remote:
+        raise RuntimeError('无法连接 GitHub，请检查网络后重试')
+    log('下载更新包…')
+    with tempfile.TemporaryDirectory() as tmp:
+        zip_path = Path(tmp) / 'update.zip'
+        with requests.get(ZIP_URL, stream=True, timeout=120) as resp:
+            resp.raise_for_status()
+            with open(zip_path, 'wb') as f:
+                for chunk in resp.iter_content(64 * 1024):
+                    if chunk:
+                        f.write(chunk)
+        log('应用更新（覆盖业务代码）…')
+        _copy_from_zip(zip_path, log)
+    _version_file().write_text(json.dumps({
+        'sha': remote['sha'], 'msg': remote['msg'],
+        'time': time.strftime('%Y-%m-%d %H:%M'),
+    }, ensure_ascii=False), encoding='utf-8')
+    log(f'更新完成：{remote["sha"][:7]} {remote["msg"]}')
+
+
+def restart_app() -> None:
+    """延迟 2 秒重启 exe（先退出当前进程释放单实例互斥体，新进程才起得来）。"""
+    exe = Path(sys.executable) if getattr(sys, 'frozen', False) else None
+    if not exe:
+        return
+    subprocess.Popen(
+        ['cmd', '/c', f'timeout /t 2 /nobreak >nul & start "" "{exe}"'],
+        creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
