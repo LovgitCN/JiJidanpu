@@ -9,6 +9,7 @@ app\version.json 记录的 commit，有新版就从 codeload 下载源码 zip，
 
 from __future__ import annotations
 
+import calendar
 import json
 import shutil
 import subprocess
@@ -59,13 +60,14 @@ def check_remote() -> dict[str, Any] | None:
         return None
     payload = resp.json() or {}
     commit = payload.get('commit') or {}
+    # GitHub 返回 UTC；timegm 按 UTC 解析成时间戳，localtime 转回本地（北京时间）
+    utc_ts = calendar.timegm(time.strptime(
+        (commit.get('author') or {}).get('date', '1970-01-01T00:00:00Z')
+        [:19], '%Y-%m-%dT%H:%M:%S'))
     return {
         'sha': str(payload.get('sha') or ''),
-        'msg': str((commit.get('message') or '').splitlines()[0][:60]),
-        'date': time.strftime('%m-%d %H:%M', time.localtime(
-            time.mktime(time.strptime(
-                (commit.get('author') or {}).get('date', '1970-01-01T00:00:00Z')
-                [:19], '%Y-%m-%dT%H:%M:%S')) - 8 * 3600)),
+        'msg': str((commit.get('message') or '').splitlines()[0][:100]),
+        'date': time.strftime('%m-%d %H:%M', time.localtime(utc_ts)),
     }
 
 
