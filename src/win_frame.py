@@ -359,6 +359,21 @@ def _bring_to_front(hwnd: int) -> None:
         _log(f'bring_to_front failed: {traceback.format_exc()}')
 
 
+def set_topmost(hwnd: int, on: bool) -> None:
+    """持久窗口置顶开关。
+
+    直接走 Win32 SetWindowPos：系统内部按目标窗口所在线程同步消息，后台线程
+    调用安全。不要用 pywebview 的 on_top/set_always_on_top——它们在调用线程
+    直接改 WinForms 窗体属性，跨线程访问会把整个程序弄挂。
+    """
+    try:
+        ctypes.windll.user32.SetWindowPos(
+            wintypes.HWND(hwnd), HWND_TOPMOST if on else HWND_NOTOPMOST,
+            0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    except Exception:  # noqa: BLE001
+        _log(f'set_topmost failed: {traceback.format_exc()}')
+
+
 def install() -> None:
     """pywebview ``start`` 回调：窗口每次显示 / 最大化 / 还原后重新应用样式。"""
     if not IS_WINDOWS:

@@ -253,11 +253,11 @@ def build(page_key: str) -> None:
 
     ui.timer(30, _watch_login_expired)
 
-    # 应用内更新（打包版专用）：启动 6 秒后后台检查 GitHub 新版本，有更新弹
+    # 应用内更新（打包版专用）：启动后立即后台检查 GitHub 新版本，有更新弹
     # 确认框。整个进程生命周期只检查一次（build 在切页时会重新执行）。
     if NATIVE and getattr(sys, 'frozen', False) and not globals().get('_UPDATE_CHECKED'):
         globals()['_UPDATE_CHECKED'] = True
-        ui.timer(6, lambda: _check_app_update(build), once=True)
+        ui.timer(0.5, lambda: _check_app_update(build), once=True)
 
     frameless = NATIVE and str(SETTINGS.get('window_style', 'frameless')) != 'native'
     data = overview()
@@ -331,13 +331,20 @@ def build(page_key: str) -> None:
         dlg.open()
 
     def _toggle_on_top() -> None:
-        """窗口置顶开关（下拉菜单项，点击即切换）"""
+        """窗口置顶开关（下拉菜单项，点击即切换）。
+
+        走 win_frame.set_topmost（Win32 SetWindowPos，后台线程安全）；
+        NiceGUI 的 window.set_always_on_top 会在后台线程改 WinForms 窗体属性，
+        跨线程操作会把程序弄挂。
+        """
+        import ctypes  # noqa: PLC0415 - 仅 Windows 置顶需要
         SETTINGS['always_on_top'] = not bool(SETTINGS.get('always_on_top'))
         save_settings()
-        window = app.native.main_window
-        if window is not None:
+        if NATIVE:
             try:
-                window.set_always_on_top(SETTINGS['always_on_top'])
+                hwnd = ctypes.windll.user32.FindWindowW(None, APP_NAME)
+                if hwnd:
+                    win_frame.set_topmost(int(hwnd), SETTINGS['always_on_top'])
             except Exception:  # noqa: BLE001
                 pass
         try:
@@ -812,6 +819,18 @@ def start() -> None:
             'background_color': '#080a0f',
         })
         app.native.start_args['func'] = win_frame.install
+
+        # 应用已保存的「窗口置顶」设置：等窗口创建后用 Win32 SetWindowPos 应用
+        def _apply_saved_topmost() -> None:
+            try:
+                import ctypes  # noqa: PLC0415
+                hwnd = ctypes.windll.user32.FindWindowW(None, APP_NAME)
+                if hwnd:
+                    win_frame.set_topmost(int(hwnd), bool(SETTINGS.get('always_on_top')))
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Timer(3.0, _apply_saved_topmost).start()
 
         def on_maximized(*_args) -> None:
             WINDOW_STATE['maximized'] = True
