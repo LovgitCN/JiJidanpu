@@ -333,24 +333,16 @@ def build(page_key: str) -> None:
                   else '已退出纯享模式', type='info', timeout=2500)
 
     def open_about() -> None:
-        """关于弹窗：从账号胶囊下拉打开（原设置页「关于」卡迁入）"""
-        import nicegui
-        with ui.dialog() as about_dlg, ui.card().style('min-width:320px'):
-            ui.label('关于集鸡蛋铺接单助手').classes('card-title').style('margin-bottom:10px')
+        """关于弹窗：只显示程序名和版本"""
+        with ui.dialog() as about_dlg, ui.card().style('min-width:280px'):
+            ui.label(APP_NAME).classes('card-title').style('margin-bottom:10px')
             from jdp_widgets import kv_row
-            kv_row('应用', APP_NAME)
-            kv_row('界面版本', f'v{APP_VERSION}')
-            kv_row('NiceGUI', getattr(nicegui, '__version__', '-'))
-            kv_row('Python', sys.version.split()[0])
-            kv_row('运行模式', '原生窗口' if NATIVE else '浏览器预览')
             try:
                 import jdp_updater as _upd  # noqa: PLC0415
-                _cur = _upd.current_commit()
-                if _cur.get('sha'):
-                    _ver = _cur.get('version') or '未随 Release 安装'
-                    kv_row('程序版本', f'{_ver}（{_cur["sha"][:7]} {_cur.get("time", "")}）')
+                _ver = _upd.current_commit().get('version') or f'v{APP_VERSION}'
             except Exception:  # noqa: BLE001
-                pass
+                _ver = f'v{APP_VERSION}'
+            kv_row('程序版本', _ver)
             with ui.row().classes('w-full justify-end').style('margin-top:10px'):
                 ui.button('关闭', on_click=about_dlg.close).classes('btn-ghost')
         about_dlg.open()
