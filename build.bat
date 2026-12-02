@@ -86,7 +86,7 @@ copy /Y "src\*.py" "dist\JidanpuApp\app\" >nul
 robocopy "src\ww_manager" "dist\JidanpuApp\app\ww_manager" /E /NFL /NDL /NJH /NJS >nul
 robocopy "assets" "dist\JidanpuApp\app\assets" /E /XD backgrounds /NFL /NDL /NJH /NJS >nul
 rem ---- app\version.json: Release tag + git HEAD the in-app updater diffs against ----
-for /f "delims=" %%%%v in ('git describe --tags --abbrev=0 2^>nul') do set "JDP_VERSION=%%%%v"
+for /f "delims=" %%v in ('git describe --tags --abbrev=0 2^>nul') do set "JDP_VERSION=%%%%v"
 if not defined JDP_VERSION set "JDP_VERSION="
 .venv\Scripts\python.exe -c "import json,subprocess,time,os; sha=subprocess.check_output(['git','rev-parse','HEAD'],encoding='utf-8').strip(); msg=subprocess.check_output(['git','log','-1','--pretty=%%s'],encoding='utf-8',errors='replace').strip().splitlines()[0][:60]; open('dist/JidanpuApp/app/version.json','w',encoding='utf-8').write(json.dumps({'version':os.environ.get('JDP_VERSION',''),'sha':sha,'msg':msg,'time':time.strftime('%%Y-%%m-%%d %%H:%%M')},ensure_ascii=False))"
 rem ---- Pull live data into the fresh build (all runtime json + images + exports).
@@ -94,6 +94,17 @@ rem ---- Copying whole *.json keeps future new data files safe automatically.
 if exist "%JDP_LIVE%\*.json" copy /Y "%JDP_LIVE%\*.json" "dist\JidanpuApp\" >nul
 if exist "%JDP_LIVE%\images" robocopy "%JDP_LIVE%\images" "dist\JidanpuApp\images" /E /NFL /NDL /NJH /NJS >nul
 if exist "%JDP_LIVE%\exports" robocopy "%JDP_LIVE%\exports" "dist\JidanpuApp\exports" /E /NFL /NDL /NJH /NJS >nul
+rem ---- GUARD: the final /MIR deletes anything missing in dist. If the data
+rem ---- copy above failed (locked files, wrong JDP_LIVE), abort BEFORE mirroring
+rem ---- instead of wiping the live data in D:\JidanpuApp.
+if not exist "dist\JidanpuApp\order_emp.json" (
+  echo.
+  echo [ERROR] dist\JidanpuApp is missing live data (order_emp.json not found).
+  echo         Data pull failed - NOT syncing to %JDP_LIVE% to protect your data.
+  echo         Fix file locks and re-run build.bat.
+  pause
+  exit /b 1
+)
 rem ---- ?????????????????????????�M?????????1??? ----
 if exist "%JDP_LIVE%\assets\backgrounds" robocopy "%JDP_LIVE%\assets\backgrounds" "dist\JidanpuApp\assets\backgrounds" /E /NFL /NDL /NJH /NJS >nul
 rem ---- Sync a runnable copy OUTSIDE D:\GetWeb ----
