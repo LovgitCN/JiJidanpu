@@ -24,6 +24,7 @@ import requests
 
 REPO = 'LovgitCN/JiJidanpu'
 COMMITS_API = f'https://api.github.com/repos/{REPO}/commits/main'
+RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
 ZIP_URL = f'https://codeload.github.com/{REPO}/zip/refs/heads/main'
 TIMEOUT = 30
 
@@ -71,13 +72,42 @@ def check_remote() -> dict[str, Any] | None:
     }
 
 
-def has_update() -> dict[str, Any] | None:
-    """有可用更新时返回远端信息，否则 None（含网络失败）。"""
-    remote = check_remote()
-    if not remote:
+def check_release() -> dict[str, str] | None:
+    """查最新 GitHub Release：{tag, url}；失败返回 None。
+
+    Release = 大版本（完整安装包，变更说明写在 Release 页），tag 形如 v1.0.0。
+    """
+    try:
+        resp = requests.get(RELEASES_API, timeout=TIMEOUT,
+                            headers={'Accept': 'application/vnd.github+json'})
+    except requests.RequestException:
         return None
-    local = current_commit().get('sha') or ''
-    return None if remote['sha'] == local else remote
+    if resp.status_code != 200:
+        return None
+    payload = resp.json() or {}
+    tag = str(payload.get('tag_name') or '')
+    if not tag:
+        return None
+    return {'tag': tag, 'url': str(payload.get('html_url') or '')}
+
+
+def has_update() -> dict[str, Any] | None:
+    r"""有可用更新时返回更新类型，否则 None（含网络失败）。
+
+    - {'type': 'major', 'tag', 'url'}：远端最新 Release 的 tag 与本地
+      version.json 记录的 version 不同 → 大版本，需要下载安装包重装
+      （exe 本体可能变化，应用内覆盖 app 目录不够）；
+    - {'type': 'minor'}：Release 版本相同但 main 有新 commit → 小改动，
+      应用内增量更新（只覆盖 app\ 目录）。
+    """
+    local = current_commit()
+    rel = check_release()
+    if rel and rel['tag'] != (local.get('version') or ''):
+        return {'type': 'major', 'tag': rel['tag'], 'url': rel['url']}
+    remote = check_remote()
+    if remote and remote['sha'] != (local.get('sha') or ''):
+        return {'type': 'minor'}
+    return None
 
 
 def _copy_from_zip(zip_path: Path, log: Callable[[str], None]) -> None:
@@ -139,6 +169,7 @@ def apply_update(log: Callable[[str], None],
         log('应用更新（覆盖业务代码）…')
         _copy_from_zip(zip_path, log)
     _version_file().write_text(json.dumps({
+        'version': current_commit().get('version') or '',  # 大版本号：仅安装包更新时变
         'sha': remote['sha'], 'msg': remote['msg'],
         'time': time.strftime('%Y-%m-%d %H:%M'),
     }, ensure_ascii=False), encoding='utf-8')

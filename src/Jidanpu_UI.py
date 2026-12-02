@@ -149,19 +149,19 @@ ui.add_head_html(DRAG_JS, shared=True)
 def _check_app_update(page: Any) -> None:
     import jdp_updater as _upd  # noqa: PLC0415
 
-    result: dict[str, Any] = {'remote': None, 'err': ''}
+    result: dict[str, Any] = {'update': None, 'err': ''}
 
     def _work() -> None:
         try:
-            remote = _upd.has_update()
+            update = _upd.has_update()
         except Exception as exc:  # noqa: BLE001
             result['err'] = str(exc)
             return
-        result['remote'] = remote
+        result['update'] = update
 
     threading.Thread(target=_work, daemon=True).start()
 
-    def _do_update(dlg: Any, remote: dict[str, Any]) -> None:
+    def _do_update(dlg: Any) -> None:
         dlg.close()
         # 进度弹窗：下载线程只写共享 dict，UI 用 ui.timer 轮询刷新
         # （codeload 是 chunked 响应没有总大小，只能显示已下载量）
@@ -206,22 +206,35 @@ def _check_app_update(page: Any) -> None:
         threading.Thread(target=_apply, daemon=True).start()
 
     def _poll() -> None:
-        if result['remote'] is None and not result['err']:
+        if result['update'] is None and not result['err']:
             ui.timer(0.5, _poll, once=True)
             return
-        remote = result['remote']
-        if not remote:
+        update = result['update']
+        if not update:
             return  # 无更新或检查失败：静默
+        if update['type'] == 'major':
+            # 大版本：exe 本体可能变化，引导用户下载完整安装包（变更说明见 Release 页）
+            import webbrowser  # noqa: PLC0415
+            with ui.dialog() as dlg, ui.card().style('min-width:420px'):
+                ui.label(f'发现新版本 {update["tag"]}').classes('card-title')
+                ui.label('该版本包含程序主体更新，请在 GitHub 下载最新安装包重新安装；'
+                         '版本变动说明见 Release 页。') \
+                    .style('white-space:pre-wrap; margin-top:4px')
+                with ui.row().classes('w-full justify-end').style('margin-top:12px'):
+                    ui.button('下次再说', on_click=dlg.close).classes('btn-ghost')
+                    ui.button('打开下载页', on_click=lambda: (
+                        webbrowser.open(update['url']), dlg.close())).classes('btn-primary')
+            dlg.open()
+            return
+        # 小改动：应用内增量更新（变更说明见 GitHub Release 页，弹窗不再赘述）
         with ui.dialog() as dlg, ui.card().style('min-width:420px'):
             ui.label('发现新版本').classes('card-title')
-            ui.label(f'{remote.get("date", "")} · {remote.get("sha", "")[:7]}') \
-                .classes('card-hint').style('margin-bottom:6px')
-            ui.label(str(remote.get('msg') or '暂无更新说明')) \
-                .style('white-space:pre-wrap; word-break:break-all')
+            ui.label('点击「立即更新」自动下载并重启应用。') \
+                .style('margin-top:4px')
             with ui.row().classes('w-full justify-end').style('margin-top:12px'):
                 ui.button('下次再说', on_click=dlg.close).classes('btn-ghost')
                 ui.button('立即更新',
-                          on_click=lambda: _do_update(dlg, remote)).classes('btn-primary')
+                          on_click=lambda: _do_update(dlg)).classes('btn-primary')
         dlg.open()
 
     ui.timer(0.5, _poll, once=True)
@@ -315,7 +328,8 @@ def build(page_key: str) -> None:
                 import jdp_updater as _upd  # noqa: PLC0415
                 _cur = _upd.current_commit()
                 if _cur.get('sha'):
-                    kv_row('代码版本', f'{_cur["sha"][:7]}（{_cur.get("time", "")}）')
+                    _ver = _cur.get('version') or '未随 Release 安装'
+                    kv_row('程序版本', f'{_ver}（{_cur["sha"][:7]} {_cur.get("time", "")}）')
             except Exception:  # noqa: BLE001
                 pass
             with ui.row().classes('w-full justify-end').style('margin-top:10px'):

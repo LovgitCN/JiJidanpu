@@ -85,8 +85,10 @@ mkdir "dist\JidanpuApp\app"
 copy /Y "src\*.py" "dist\JidanpuApp\app\" >nul
 robocopy "src\ww_manager" "dist\JidanpuApp\app\ww_manager" /E /NFL /NDL /NJH /NJS >nul
 robocopy "assets" "dist\JidanpuApp\app\assets" /E /XD backgrounds /NFL /NDL /NJH /NJS >nul
-rem ---- app\version.json: git HEAD the in-app updater diffs against ----
-.venv\Scripts\python.exe -c "import json,subprocess,time; sha=subprocess.check_output(['git','rev-parse','HEAD'],encoding='utf-8').strip(); msg=subprocess.check_output(['git','log','-1','--pretty=%%s'],encoding='utf-8',errors='replace').strip().splitlines()[0][:60]; open('dist/JidanpuApp/app/version.json','w',encoding='utf-8').write(json.dumps({'sha':sha,'msg':msg,'time':time.strftime('%%Y-%%m-%%d %%H:%%M')},ensure_ascii=False))"
+rem ---- app\version.json: Release tag + git HEAD the in-app updater diffs against ----
+for /f "delims=" %%%%v in ('git describe --tags --abbrev=0 2^>nul') do set "JDP_VERSION=%%%%v"
+if not defined JDP_VERSION set "JDP_VERSION="
+.venv\Scripts\python.exe -c "import json,subprocess,time,os; sha=subprocess.check_output(['git','rev-parse','HEAD'],encoding='utf-8').strip(); msg=subprocess.check_output(['git','log','-1','--pretty=%%s'],encoding='utf-8',errors='replace').strip().splitlines()[0][:60]; open('dist/JidanpuApp/app/version.json','w',encoding='utf-8').write(json.dumps({'version':os.environ.get('JDP_VERSION',''),'sha':sha,'msg':msg,'time':time.strftime('%%Y-%%m-%%d %%H:%%M')},ensure_ascii=False))"
 rem ---- Pull live data into the fresh build (all runtime json + images + exports).
 rem ---- Copying whole *.json keeps future new data files safe automatically.
 if exist "%JDP_LIVE%\*.json" copy /Y "%JDP_LIVE%\*.json" "dist\JidanpuApp\" >nul
