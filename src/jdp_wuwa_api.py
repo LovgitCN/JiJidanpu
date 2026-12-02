@@ -272,11 +272,13 @@ def signin_state(token: str) -> bool:
     return False
 
 
-def write_signin_cache(token: str, signed: bool, rewards: list[str]) -> None:
+def write_signin_cache(token: str, signed: bool, rewards: list[str],
+                       raw: dict[str, Any] | None = None) -> None:
     """记录今日签到结果（是否签到 + 获得的奖励明细），按天失效。
 
     合并写入保留 widget 数据，全程持锁防止并发覆盖丢记录——签到记录
     一旦丢失界面会显示未签，重复触发会再发签到请求。
+    raw：signInV2 响应的原始 data（排障用，看服务器到底发了什么奖励）。
     """
     with _CACHE_LOCK:
         try:
@@ -287,6 +289,8 @@ def write_signin_cache(token: str, signed: bool, rewards: list[str]) -> None:
             entry = cache.get(key) if isinstance(cache.get(key), dict) else {}
             entry['signin'] = {'date': time.strftime('%Y-%m-%d'),
                                'signed': signed, 'rewards': rewards}
+            if raw is not None:
+                entry['signin']['raw'] = raw
             cache[key] = entry
             CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding='utf-8')
         except (OSError, ValueError):
@@ -359,7 +363,8 @@ def sign_in(token: str, role_id: str, server_id: str, user_id: str) -> dict[str,
         name = str(meta.get('name') or '签到奖励')
         num = int(item.get('goodsNum') or meta.get('num') or 1)
         rewards.append(f'{name}×{num}')
-    write_signin_cache(token, True, rewards)
+    # 留存服务器原始返回：UI 显示的奖励若与游戏实际不符，用它排障
+    write_signin_cache(token, True, rewards, raw=result)
     return {'msg': '签到成功', 'rewards': rewards}
 
 
