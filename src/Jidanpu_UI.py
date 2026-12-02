@@ -902,19 +902,8 @@ def start() -> None:
 
 
 def _acquire_single_instance() -> bool:
-    """Windows 命名互斥体单实例保护：已有实例在跑时返回 False（调用方弹窗并退出）。
-
-    用系统级命名互斥体而不是扫进程列表：源码 python / pythonw、打包 exe、
-    控制台版互不认识对方的进程名，互斥体则跨这些都生效；进程退出时系统
-    自动释放，不会出现「上次没退干净导致永远无法启动」的残留问题。
-    """
-    if sys.platform != 'win32':
-        return True
-    import ctypes  # noqa: PLC0415 - 仅 Windows 需要
-    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    handle = kernel32.CreateMutexW(None, False, 'JidanpuApp_SingleInstance_Mutex')
-    globals()['_INSTANCE_MUTEX'] = handle  # 持有句柄，防止被垃圾回收提前释放
-    return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+    """单实例保护已移除（应用内更新重启时窗口子进程会被误判成第二个实例）。"""
+    return True
 
 
 if __name__ == '__main__':
@@ -936,15 +925,4 @@ if __name__ == '__main__':
         sys.argv = [str(IMG_SCRIPT)] + args
         runpy.run_path(str(IMG_SCRIPT), run_name='__main__')
     else:
-        if not _acquire_single_instance():
-            try:
-                ctypes_win = __import__('ctypes').windll.user32
-                ctypes_win.MessageBoxW(
-                    0,
-                    '集鸡蛋铺接单助手已在运行中，请勿重复启动。\n\n'
-                    '如需重启：先在托盘图标右键选择「退出程序」，再重新打开。',
-                    '集鸡蛋铺接单助手', 0x40)  # 0x40 = MB_ICONINFORMATION
-            except Exception:
-                pass  # 弹窗失败（无窗口环境等）直接退出即可
-            sys.exit(0)
         start()

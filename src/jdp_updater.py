@@ -146,14 +146,20 @@ def apply_update(log: Callable[[str], None],
 
 
 def restart_app() -> None:
-    """延迟 2 秒重启 exe（先退出当前进程释放单实例互斥体，新进程才起得来）。
+    """延迟 2 秒重启 exe：先按映像名清掉所有残留进程，再启动新实例。
 
-    必须用单一字符串命令：列表形式会经 list2cmdline 给整串加引号转义，
-    cmd /c 解析时把 start "" 的空标题引号剥坏，变成打开 '\\' 弹系统错误框。
+    要点：
+    - 主进程 os._exit(0) 只杀自己，NiceGUI 原生模式的**窗口子进程**不会被带
+      走（同名 exe 的孤儿进程，会一直卡着），所以用 taskkill /F /IM 按
+      映像名兜底清场后再 start；
+    - 必须用单一字符串命令：列表形式会经 list2cmdline 给整串加引号转义，
+      cmd /c 解析时把 start "" 的空标题引号剥坏，变成打开 '\\' 弹系统错误框。
     """
     exe = Path(sys.executable) if getattr(sys, 'frozen', False) else None
     if not exe:
         return
+    name = exe.name
     subprocess.Popen(
-        f'cmd /c timeout /t 2 /nobreak >nul & start "" "{exe}"',
+        f'cmd /c timeout /t 2 /nobreak >nul & taskkill /F /IM "{name}" >nul 2>&1 '
+        f'& start "" "{exe}"',
         creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
