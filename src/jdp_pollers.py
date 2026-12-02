@@ -192,19 +192,27 @@ class MyOrderPoller:
         return self._poll_once()
 
     def _loop(self) -> None:
-        # 启动先抓一次，避免启动后空等 30 秒
+        # 启动先抓一次，避免启动后空等 30 秒；顺带全量刷新一次订单收入
+        # （登录即更新：验收过的订单启动后几秒内自动出现在收入列表）
         try:
             if auth.is_logged_in():
                 self._poll_once()
+                refresh_order_emp()
         except Exception:
             pass
+        rounds = 0
         while not self._stop.is_set():
             self._stop.wait(self.INTERVAL)
             if self._stop.is_set():
                 break
+            rounds += 1
             try:
                 if auth.is_logged_in():
                     self._poll_once()
+                    # 每 10 轮（约 5 分钟）自动拉最新一页收入，保持实时；
+                    # 全量分页只在启动时跑，轮询里只做轻量增量
+                    if rounds % 10 == 0:
+                        refresh_order_emp(first_page_only=True)
             except Exception:
                 # 轮询失败静默吞掉，不要炸线程
                 pass
@@ -251,12 +259,15 @@ class MyOrderPoller:
 MY_ORDER_POLLER = MyOrderPoller()
 
 
-def refresh_order_emp() -> tuple[bool, str]:
-    """全量刷新「订单收入」列表（GetMyEmp 分页，按 empId 去重合并写入）。
+def refresh_order_emp(first_page_only: bool = False) -> tuple[bool, str]:
+    """刷新「订单收入」列表（GetMyEmp 分页，按 empId 去重合并写入）。
 
     取代已删除的「立即获取」全量爬虫入口：只拉收入数据（几秒），
     不跑大厅/订单/图片的全量爬虫（分钟级）。合并写入保留旧记录，
     与爬虫 w_json(file, resp, 'empId', 'data', 1) 的行为一致。
+
+    first_page_only：轮询用轻量模式，只拉最新一页（20 条）——新验收的
+    订单都在最新分页，足够保持实时；全量分页留给启动/手动刷新。
     """
     cookies = auth.load_cookies()
     if not cookies:
@@ -301,7 +312,7 @@ def refresh_order_emp() -> tuple[bool, str]:
                 count = int(data.get('count') or 0)
             except (TypeError, ValueError):
                 count = 0
-        if page * 20 >= count or not items:
+        if page * 20 >= count or not items or first_page_only:
             break
         page += 1
         time.sleep(0.6)
