@@ -143,8 +143,8 @@ ui.add_head_html(DRAG_JS, shared=True)
 
 # --------------------------------------------------------------------------- #
 # 应用内更新检查（打包版）：后台线程查 GitHub → ui.timer 链轮询取结果 →
-# 弹确认框 → 确认后后台线程下载解包，失败/完成用 ctypes MessageBoxW 提示
-# （回调在后台线程，不能碰 NiceGUI 元素）。
+# 小更新静默下载覆盖（气泡提示下次启动生效）；大版本弹窗引导下载安装包。
+# 回调在后台线程，不能碰 NiceGUI 元素，一律经共享 dict + ui.timer 轮询取回。
 # --------------------------------------------------------------------------- #
 def _check_app_update(page: Any) -> None:
     import jdp_updater as _upd  # noqa: PLC0415
@@ -226,16 +226,35 @@ def _check_app_update(page: Any) -> None:
                         webbrowser.open(update['url']), dlg.close())).classes('btn-primary')
             dlg.open()
             return
-        # 小改动：应用内增量更新（变更说明见 GitHub Release 页，弹窗不再赘述）
-        with ui.dialog() as dlg, ui.card().style('min-width:420px'):
-            ui.label('发现新版本').classes('card-title')
-            ui.label('点击「立即更新」自动下载并重启应用。') \
-                .style('margin-top:4px')
-            with ui.row().classes('w-full justify-end').style('margin-top:12px'):
-                ui.button('下次再说', on_click=dlg.close).classes('btn-ghost')
-                ui.button('立即更新',
-                          on_click=lambda: _do_update(dlg)).classes('btn-primary')
-        dlg.open()
+        # 小更新：静默增量——后台直接下载覆盖业务代码（运行中的进程代码
+        # 已在内存不受影响），完成后气泡提示下次启动生效，不弹窗不打断
+        result['phase'] = {'mb': 0.0, 'err': ''}
+
+        def _apply() -> None:
+            try:
+                _upd.apply_update(
+                    lambda m: None,
+                    progress=lambda n: result['phase'].update(mb=n / 1048576))
+            except Exception as exc:  # noqa: BLE001
+                result['phase']['err'] = str(exc)
+                return
+            result['phase']['done'] = True
+
+        threading.Thread(target=_apply, daemon=True).start()
+
+        def _watch() -> None:
+            ph = result['phase']
+            if not ph.get('done') and not ph['err']:
+                ui.timer(1.0, _watch, once=True)
+                return
+            if ph.get('done'):
+                ui.notify(f'新版本已就绪（已下载 {ph["mb"]:.1f} MB），下次启动自动生效',
+                          type='positive', timeout=8000)
+            else:
+                ui.notify(f'自动更新失败：{ph["err"]}（下次启动再试）',
+                          type='warning', timeout=8000)
+
+        ui.timer(1.0, _watch, once=True)
 
     ui.timer(0.5, _poll, once=True)
 
