@@ -14,7 +14,14 @@ import requests
 import auth
 import Jidanpu_new
 
-from jdp_common import IOG_FILE, IMG_SCRIPT, ORDER_FILE, as_list, read_json
+from jdp_common import (
+    IOG_FILE,
+    IMG_SCRIPT,
+    ORDER_EMP_FILE,
+    ORDER_FILE,
+    as_list,
+    read_json,
+)
 from jdp_notify import _notify_new_hall_orders, notify_existing_hall_matches
 # --------------------------------------------------------------------------- #
 # 抢单大厅后台轮询器
@@ -242,3 +249,65 @@ class MyOrderPoller:
 
 
 MY_ORDER_POLLER = MyOrderPoller()
+
+
+def refresh_order_emp() -> tuple[bool, str]:
+    """全量刷新「订单收入」列表（GetMyEmp 分页，按 empId 去重合并写入）。
+
+    取代已删除的「立即获取」全量爬虫入口：只拉收入数据（几秒），
+    不跑大厅/订单/图片的全量爬虫（分钟级）。合并写入保留旧记录，
+    与爬虫 w_json(file, resp, 'empId', 'data', 1) 的行为一致。
+    """
+    cookies = auth.load_cookies()
+    if not cookies:
+        return False, '未登录，请先登录'
+    session = requests.Session()
+    session.headers.update({'User-Agent': auth.USER_AGENT})
+    requests.utils.add_dict_to_cookiejar(session.cookies, cookies)
+    url = 'http://chengwang.jidanpu.com/EmpAjax/GetMyEmp'
+    end = time.strftime('%Y-%m-%d')
+    start = time.strftime('%Y-%m-%d', time.localtime(time.time() - 180 * 86400))
+    merged: dict[str, dict] = {}
+    for item in as_list(read_json(ORDER_EMP_FILE)):
+        emp = str(item.get('empId') or '')
+        if emp:
+            merged[emp] = item
+    page, count = 1, None
+    while True:
+        try:
+            r = session.get(
+                url,
+                params={'gameName': '鸣潮', 'sDate': start, 'eDate': end,
+                        'page': page, 'limit': 20},
+                timeout=12,
+            )
+        except requests.RequestException as exc:
+            return False, f'网络请求失败：{exc}'
+        if r.status_code != 200:
+            return False, f'接口返回 {r.status_code}'
+        data = r.json() if isinstance(r.json(), dict) else {}
+        if '请先登录' in str(data.get('msg') or ''):
+            Jidanpu_new.LOGIN_EXPIRED = True
+            return False, '登录已过期，请重新登录'
+        items = data.get('data') or []
+        if not isinstance(items, list):
+            items = []
+        for item in items:
+            emp = str(item.get('empId') or '')
+            if emp:
+                merged[emp] = item
+        if count is None:
+            try:
+                count = int(data.get('count') or 0)
+            except (TypeError, ValueError):
+                count = 0
+        if page * 20 >= count or not items:
+            break
+        page += 1
+        time.sleep(0.6)
+    ORDER_EMP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ORDER_EMP_FILE.with_suffix('.json.tmp')  # 防止 UI 读到半个文件
+    tmp.write_text(json.dumps(list(merged.values()), ensure_ascii=False, indent=2),
+                   encoding='utf-8')
+    tmp.replace(ORDER_EMP_FILE)
+    return True, f'共 {len(merged)} 条'

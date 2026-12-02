@@ -32,7 +32,7 @@ from jdp_data import (
 )
 from jdp_notify import _fast_notify
 from jdp_order_images import show_order_images
-from jdp_pollers import HALL_POLLER, HallPoller
+from jdp_pollers import HALL_POLLER, HallPoller, refresh_order_emp
 from jdp_site import rec_order_internal
 from jdp_widgets import card_head, empty_state, make_table, order_amount_chips
 
@@ -229,6 +229,27 @@ def render_orders(ctx: dict[str, Any]) -> None:
         keyword['text'] = event.value or ''
         refresh_all()
 
+    def _update_income_now() -> None:
+        """拉取最新订单收入（后台线程 + 轮询取回，NiceGUI 槽位不跨线程）"""
+        result: dict[str, tuple[bool, str] | None] = {'v': None}
+
+        def _work() -> None:
+            result['v'] = refresh_order_emp()
+
+        threading.Thread(target=_work, daemon=True).start()
+
+        def _poll() -> None:
+            if result['v'] is None:
+                ui.timer(0.4, _poll, once=True)
+                return
+            ok, msg = result['v']
+            _fast_notify(f'订单收入已更新（{msg}）' if ok else f'更新失败：{msg}',
+                         type='positive' if ok else 'negative')
+            if ok:
+                _refresh_income()
+
+        ui.timer(0.4, _poll, once=True)
+
     def _export_income() -> None:
         items = _filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
         if not items:
@@ -281,6 +302,8 @@ def render_orders(ctx: dict[str, Any]) -> None:
                     .props('dense outlined clearable').classes('w-64')
                 ui.button('刷新', icon='refresh',
                           on_click=refresh_all).classes('btn-ghost')
+                ui.button('更新收入', icon='cloud_download',
+                          on_click=_update_income_now).classes('btn-ghost')
                 ui.button('导出 CSV', icon='download',
                           on_click=_export_income).classes('btn-ghost')
             _income_count = ui.label('').classes('card-hint').style('margin-bottom:8px')
