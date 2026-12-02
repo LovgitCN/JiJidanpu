@@ -914,6 +914,11 @@ if __name__ == '__main__':
     import multiprocessing
     multiprocessing.freeze_support()
 
+    # 主进程绑进「退出即全杀子进程」的 Job（打包版在 bootstrap 里已绑，
+    # 这里覆盖源码模式；重复绑定时 AssignProcessToJobObject 失败被忽略）
+    from jdp_common import bind_kill_on_close_job
+    bind_kill_on_close_job()
+
     if '--crawl' in sys.argv:
         # 爬虫子进程：执行业务代码目录里的 Jidanpu.py（打包版 = exe 旁 app\）
         import runpy

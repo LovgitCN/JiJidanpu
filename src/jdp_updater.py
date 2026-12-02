@@ -159,7 +159,16 @@ def restart_app() -> None:
     if not exe:
         return
     name = exe.name
-    subprocess.Popen(
-        f'cmd /c timeout /t 2 /nobreak >nul & taskkill /F /IM "{name}" >nul 2>&1 '
-        f'& start "" "{exe}"',
-        creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+    cmdline = (f'cmd /c timeout /t 2 /nobreak >nul & taskkill /F /IM "{name}" >nul 2>&1 '
+               f'& start "" "{exe}"')
+    # CREATE_BREAKAWAY_FROM_JOB：重启链的 cmd 必须脱离主进程的 Job——
+    # 主进程 os._exit 会触发「关闭即全杀」，不脱离的话 cmd 会被连带杀掉，
+    # taskkill 清场和 start 重启都执行不到（Job 已设 SILENT_BREAKAWAY_OK）。
+    # 个别环境（进程已在外层 Job 且不允许脱离）会拒绝创建，降级普通方式。
+    flags = (subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
+             | 0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+    try:
+        subprocess.Popen(cmdline, creationflags=flags)
+    except OSError:
+        subprocess.Popen(cmdline, creationflags=subprocess.CREATE_NO_WINDOW
+                         | subprocess.DETACHED_PROCESS)

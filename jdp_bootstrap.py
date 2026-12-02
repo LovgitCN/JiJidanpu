@@ -46,4 +46,11 @@ for p in (APP_DIR, APP_DIR / 'site-packages'):
     if p.is_dir():
         sys.path.insert(0, str(p))
 
+# 主进程绑进「退出即全杀子进程」的 Job（窗口 / cpu_bound fork 不留孤儿）
+try:
+    import jdp_common
+    jdp_common.bind_kill_on_close_job()
+except Exception:
+    pass
+
 runpy.run_path(str(APP_DIR / 'Jidanpu_UI.py'), run_name='__main__')

@@ -33,6 +33,65 @@ BILL_FILE = BASE_DIR / 'bill_summary.json'  # 在线清算汇总（最近一条�
 ORDER_STAT_FILE = BASE_DIR / 'my_order_stat.json'  # 我的订单汇总（接单总价 TotalRecFee，Jidanpu_new 写入）
 CRAWLER_SCRIPT = APP_DIR / 'Jidanpu.py'
 IMG_SCRIPT = APP_DIR / 'get_img.py'
+
+
+_JOB_HANDLE = None  # 持有 Job 句柄防 GC 关闭（关闭即全杀，见 bind_kill_on_close_job）
+
+
+def bind_kill_on_close_job() -> None:
+    """把当前进程绑进「句柄关闭即全杀」的 Windows Job 对象。
+
+    主进程无论以何种方式退出（正常 / 崩溃 / os._exit / 被强杀），内核都会
+    自动 TerminateProcess 掉 Job 里全部子进程——NiceGUI 原生模式的窗口
+    进程、cpu_bound fork 子进程随主进程一起死，不留卡死孤儿。已处于其他
+    Job（IDE 调试器等）时绑定失败静默放弃。
+    """
+    global _JOB_HANDLE
+    if sys.platform != 'win32':
+        return
+    try:
+        import ctypes  # noqa: PLC0415
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in (
+                'ReadOperationCount', 'WriteOperationCount', 'OtherOperationCount',
+                'ReadTransferCount', 'WriteTransferCount', 'OtherTransferCount')]
+
+        class _BASIC_LIMITS(ctypes.Structure):
+            _fields_ = [
+                ('PerProcessUserTimeLimit', ctypes.c_longlong),
+                ('PerJobUserTimeLimit', ctypes.c_longlong),
+                ('LimitFlags', ctypes.c_uint32),
+                ('MinimumWorkingSetSize', ctypes.c_size_t),
+                ('MaximumWorkingSetSize', ctypes.c_size_t),
+                ('ActiveProcessLimit', ctypes.c_uint32),
+                ('Affinity', ctypes.c_size_t),
+                ('PriorityClass', ctypes.c_uint32),
+                ('UILimits', ctypes.c_uint32)]
+
+        class _EXT_LIMITS(ctypes.Structure):
+            _fields_ = [
+                ('BasicLimitInformation', _BASIC_LIMITS),
+                ('IoInfo', _IO_COUNTERS),
+                ('ProcessMemoryLimit', ctypes.c_size_t),
+                ('JobMemoryLimit', ctypes.c_size_t),
+                ('PeakProcessMemoryUsed', ctypes.c_size_t),
+                ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        hjob = k32.CreateJobObjectW(None, None)
+        info = _EXT_LIMITS()
+        # 0x2000 = KILL_ON_JOB_CLOSE；0x800 = SILENT_BREAKAWAY_OK（允许更新
+        # 重启的 cmd 进程显式脱离 Job，否则主进程退出会连带杀掉重启链）
+        info.BasicLimitInformation.LimitFlags = 0x2000 | 0x800
+        if not k32.SetInformationJobObject(hjob, 9,  # JobObjectExtendedLimitInformation
+                                           ctypes.byref(info), ctypes.sizeof(info)):
+            return
+        if not k32.AssignProcessToJobObject(hjob, k32.GetCurrentProcess()):
+            return
+        _JOB_HANDLE = hjob
+    except Exception:  # noqa: BLE001 - 绑定失败只影响退出清场，不影响功能
+        pass
 IMG_DIR = BASE_DIR / 'images'                      # 订单图片根目录（get_img.py 写入）
 UPLOAD_LOG_FILE = BASE_DIR / 'upload_history.json'  # 本地上传记录：orderId → [{file_key, src_name, time}]
 WX_LOG_FILE = BASE_DIR / 'wx_watch_log.json'  # 微信监听日志：命中订单卡片的时间+群名+原文
