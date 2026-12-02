@@ -114,8 +114,13 @@ def _copy_from_zip(zip_path: Path, log: Callable[[str], None]) -> None:
     log(f'已更新 {extracted} 个文件')
 
 
-def apply_update(log: Callable[[str], None]) -> None:
-    r"""下载并应用更新包：覆盖 app\ 目录 + 写 version.json。失败抛异常。"""
+def apply_update(log: Callable[[str], None],
+                 progress: Callable[[int], None] | None = None) -> None:
+    r"""下载并应用更新包：覆盖 app\ 目录 + 写 version.json。失败抛异常。
+
+    progress(downloaded_bytes)：下载进度回调（后台线程调用）。
+    codeload 是 chunked 响应没有总大小，UI 层只能显示已下载量。
+    """
     app_dir = _app_dir()
     remote = check_remote()
     if not remote:
@@ -129,6 +134,8 @@ def apply_update(log: Callable[[str], None]) -> None:
                 for chunk in resp.iter_content(64 * 1024):
                     if chunk:
                         f.write(chunk)
+                        if progress:
+                            progress(f.tell())
         log('应用更新（覆盖业务代码）…')
         _copy_from_zip(zip_path, log)
     _version_file().write_text(json.dumps({

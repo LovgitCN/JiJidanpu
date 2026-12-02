@@ -163,18 +163,42 @@ def _check_app_update(page: Any) -> None:
 
     def _do_update(dlg: Any, remote: dict[str, Any]) -> None:
         dlg.close()
-        ui.notify('正在下载更新，请稍候…', type='info')
+        # 进度弹窗：下载线程只写共享 dict，UI 用 ui.timer 轮询刷新
+        # （codeload 是 chunked 响应没有总大小，只能显示已下载量）
+        state: dict[str, Any] = {'mb': 0.0, 'phase': 'download', 'err': ''}
+
+        with ui.dialog() as pdlg, ui.card().style('min-width:420px'):
+            ui.label('正在更新').classes('card-title')
+            state_lab = ui.label('准备下载…').classes('card-hint')
+            bar = ui.linear_progress(value=0, show_value=False).props('indeterminate')
+
+        def _tick() -> None:
+            if state['err']:
+                bar.style('display:none')
+                state_lab.classes(replace='text-red').style('margin-top:4px')
+                state_lab.set_text(f'更新失败：{state["err"]}')
+                return
+            if state['phase'] == 'download':
+                state_lab.set_text(f'已下载 {state["mb"]:.1f} MB…')
+            else:
+                state_lab.set_text('正在覆盖业务代码…')
+            ui.timer(0.4, _tick, once=True)
+
+        pdlg.open()
+        ui.timer(0.4, _tick, once=True)
 
         def _apply() -> None:
+            import ctypes  # noqa: PLC0415
             try:
-                _upd.apply_update(lambda m: None)
+                _upd.apply_update(
+                    lambda m: state.update(phase='apply'),
+                    progress=lambda n: state.update(mb=n / 1048576))
             except Exception as exc:  # noqa: BLE001
-                import ctypes
+                state['err'] = str(exc)
                 ctypes.windll.user32.MessageBoxW(
                     0, f'更新失败：{exc}', '应用更新', 0x10)
                 return
             _upd.restart_app()
-            import ctypes
             ctypes.windll.user32.MessageBoxW(
                 0, '更新完成，点击确定重启应用。', '应用更新', 0x40)
             os._exit(0)
@@ -337,12 +361,11 @@ def build(page_key: str) -> None:
         NiceGUI 的 window.set_always_on_top 会在后台线程改 WinForms 窗体属性，
         跨线程操作会把程序弄挂。
         """
-        import ctypes  # noqa: PLC0415 - 仅 Windows 置顶需要
         SETTINGS['always_on_top'] = not bool(SETTINGS.get('always_on_top'))
         save_settings()
         if NATIVE:
             try:
-                hwnd = ctypes.windll.user32.FindWindowW(None, APP_NAME)
+                hwnd = win_frame.main_hwnd()
                 if hwnd:
                     win_frame.set_topmost(int(hwnd), SETTINGS['always_on_top'])
             except Exception:  # noqa: BLE001
@@ -823,8 +846,7 @@ def start() -> None:
         # 应用已保存的「窗口置顶」设置：等窗口创建后用 Win32 SetWindowPos 应用
         def _apply_saved_topmost() -> None:
             try:
-                import ctypes  # noqa: PLC0415
-                hwnd = ctypes.windll.user32.FindWindowW(None, APP_NAME)
+                hwnd = win_frame.main_hwnd()
                 if hwnd:
                     win_frame.set_topmost(int(hwnd), bool(SETTINGS.get('always_on_top')))
             except Exception:  # noqa: BLE001

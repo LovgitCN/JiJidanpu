@@ -359,6 +359,44 @@ def _bring_to_front(hwnd: int) -> None:
         _log(f'bring_to_front failed: {traceback.format_exc()}')
 
 
+def main_hwnd() -> int:
+    """主窗口句柄：按 exe 名枚举顶层可见、无 owner 的窗口（跨进程可靠）。
+
+    不用 FindWindowW 按标题找——窗口在独立子进程，实际标题（「集鸡蛋铺」）
+    与设置里的 APP_NAME（「集鸡蛋铺接单助手」）不一致，按标题匹配会落空。
+    找不到返回 0。
+    """
+    target = Path(sys.executable).name.lower()  # JidanpuApp.exe / python.exe
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if not ctypes.windll.user32.IsWindowVisible(hwnd) \
+                or ctypes.windll.user32.GetWindow(hwnd, 4):  # GW_OWNER
+            return True
+        wpid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+        if not wpid.value:
+            return True
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, wpid.value)
+        if not h:
+            return True
+        buf = ctypes.create_unicode_buffer(260)
+        size = wintypes.DWORD(260)
+        ok = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+            h, 0, buf, ctypes.byref(size))
+        ctypes.windll.kernel32.CloseHandle(h)
+        if ok and buf.value.lower().endswith('\\' + target):
+            found.append(hwnd)
+        return True
+
+    try:
+        ctypes.windll.user32.EnumWindows(_cb, 0)
+    except Exception:  # noqa: BLE001
+        _log(f'main_hwnd failed: {traceback.format_exc()}')
+    return found[0] if found else 0
+
+
 def set_topmost(hwnd: int, on: bool) -> None:
     """持久窗口置顶开关。
 
