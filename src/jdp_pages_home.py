@@ -233,9 +233,11 @@ def render_home(ctx: dict[str, Any]) -> None:
                                         # 与我的订单/订单收入表格一致：展示 orderIdView（短单号）
                                         ui.label(short(item.get('orderIdView') or item.get('jionOrder') or item.get('orderId'), 22)).classes('list-sub')
                                     ui.label(money(item.get('recFee'))).classes('list-tag')
-                                    # 悬停显示完整信息（标题太长列表里只截了 20 字）
+                                    # 悬停显示完整信息（标题太长列表里只截了 20 字）；
+                                    # delay 防边缘遮挡导致的连续闪烁
                                     with ui.tooltip().classes('hall-tip') \
-                                            .props('anchor="top middle" self="bottom middle"'):
+                                            .props('anchor="top middle" self="bottom middle" '
+                                                   'delay="400"'):
                                         _tip_hall(item)
                     # 只更新标题（「提醒」开关是常驻元素，不在重建范围内）
                     hall_title.clear()

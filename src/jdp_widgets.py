@@ -83,13 +83,15 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
               </span>
             </q-td>
         ''')
-    # 指定列悬停气泡：单元格内容截断显示，鼠标停留时用 tooltip 展示全文
+    # 指定列悬停气泡：单元格内容截断显示，鼠标停留时用 tooltip 展示全文。
+    # delay=400：悬停稳定后才显示，避免 tooltip 出现在单元格边缘时
+    # 「遮挡鼠标→消失→重现」的连续闪烁
     for field in tooltip_fields or []:
         if any(column['name'] == field for column in columns):
             table.add_slot(f'body-cell-{field}', '''
                 <q-td :props="props">
                   <span class="cell-ellipsis">{{ props.value }}</span>
-                  <q-tooltip max-width="380px" class="jdp-tooltip">{{ props.value }}</q-tooltip>
+                  <q-tooltip max-width="380px" delay="400" class="jdp-tooltip">{{ props.value }}</q-tooltip>
                 </q-td>
             ''')
     # 指定列点击复制：点击单元格把完整文本复制到剪贴板（阻止行点击事件）
@@ -106,7 +108,7 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
                         @click.stop="__jdpCopy({value_expr})">
                     {{{{ props.value }}}}
                   </span>
-                  <q-tooltip max-width="380px" class="jdp-tooltip">
+                  <q-tooltip max-width="380px" delay="400" class="jdp-tooltip">
                     {{{{ props.value }}}}（{title}）
                   </q-tooltip>
                 </q-td>
