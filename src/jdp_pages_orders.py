@@ -303,7 +303,9 @@ def render_orders(ctx: dict[str, Any]) -> None:
         _fast_notify(f'已导出 {len(rows)} 条到 exports/{target.name}', type='positive')
 
     # ---------- 页面骨架 ----------
-    with ui.element('div').classes('stack'):
+    # 顶层挂 .orders-page：本页专属的列表间距样式只作用于订单管理页，
+    # 不影响首页大厅共用的 .list 基础类
+    with ui.element('div').classes('stack orders-page'):
         # 上半区：两个列表并排铺满整行（窄窗口自动换单列），
         # 图片框架独占下一整行 —— 空闲时不再浪费右侧空白，看图时是全宽大图
         with ui.element('div').classes('grid-2'):
