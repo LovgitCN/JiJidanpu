@@ -393,7 +393,7 @@ body::after {
 /* 订单管理页专属样式（页面容器挂 .orders-page；首页大厅共用 .list 不受影响）
    块间距与首页一致（基础 .list 8px），只加强块底色让块与块更分明 */
 .orders-page .list-item { padding: 13px 16px; gap: 12px; background: var(--soft-strong); }
-.orders-page .list-title { line-height: 1.9; word-break: break-all; }
+.orders-page .list-title { line-height: 1.6; word-break: break-all; }
 /* 列表右侧动作按钮：固定尺寸不换行（窄卡片里文字不竖排、所有按钮一致） */
 .list-item .btn-grab.q-btn {
   flex: none; white-space: nowrap;
