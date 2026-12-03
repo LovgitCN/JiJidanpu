@@ -210,7 +210,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                                 ui.label(r['fee']).classes('list-tag')
                         ui.button('抢单', icon='bolt',
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
-                            .props('dense no-caps').classes('btn-ghost')
+                            .props('dense no-caps').classes('btn-ghost btn-grab')
             if pages > 1:
                 with ui.row().classes('w-full items-center justify-center gap-1') \
                         .style('margin-top:12px'):

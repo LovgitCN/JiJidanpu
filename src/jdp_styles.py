@@ -371,10 +371,10 @@ body::after {
   box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 90%, transparent);
 }
 
-.list { display: flex; flex-direction: column; gap: 12px; }
+.list { display: flex; flex-direction: column; gap: 16px; }
 .list-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px; border-radius: 11px;
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 16px; border-radius: 11px;
   background: var(--soft);
   border: 1px solid var(--line);
 }
@@ -390,6 +390,13 @@ body::after {
   white-space: nowrap; letter-spacing: .2px;
   text-shadow: 0 0 14px rgba(52, 211, 153, .35);
 }
+/* 列表右侧动作按钮：固定尺寸不换行（窄卡片里文字不竖排、所有按钮一致） */
+.list-item .btn-grab.q-btn {
+  flex: none; white-space: nowrap;
+  min-width: 76px; min-height: 36px; padding: 0 14px;
+  justify-content: center;
+}
+.list-item .btn-grab.q-btn .q-icon { font-size: 16px; }
 
 /* 「我的」页 · 近 7 日收入横向条形 */
 .trend-list { display: flex; flex-direction: column; gap: 8px; }
