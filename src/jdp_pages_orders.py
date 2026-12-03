@@ -188,14 +188,18 @@ def render_orders(ctx: dict[str, Any]) -> None:
                         with ui.element('div').classes('list-main'):
                             ui.label(short(proj, 24)).classes('list-title') \
                                 .props(f'data-full="{tip_full}"')
-                            ui.label(f'{short(r["view"], 20)} · {r["fee"]}').classes('list-sub')
+                            with ui.row().classes('items-center gap-2').style('flex-wrap:nowrap'):
+                                ui.label(short(r['view'], 20)).classes('list-sub')
+                                ui.label(r['fee']).classes('list-tag')
                 else:
                     with ui.element('div').classes('list-item'):
                         with ui.element('div').classes('list-main clickable') \
                                 .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
                             ui.label(short(proj, 20)).classes('list-title') \
                                 .props(f'data-full="{tip_full}"')
-                            ui.label(f'{short(r["view"], 18)} · {r["fee"]}').classes('list-sub')
+                            with ui.row().classes('items-center gap-2').style('flex-wrap:nowrap'):
+                                ui.label(short(r['view'], 18)).classes('list-sub')
+                                ui.label(r['fee']).classes('list-tag')
                         ui.button('抢单', icon='bolt',
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
                             .props('dense no-caps').classes('btn-ghost')
