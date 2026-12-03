@@ -332,8 +332,74 @@ def build(page_key: str) -> None:
         ui.notify('纯享模式已开启，点标题栏右上角图片按钮恢复' if SETTINGS['zen_mode']
                   else '已退出纯享模式', type='info', timeout=2500)
 
+    def _check_from_about(btn: Any) -> None:
+        """关于弹窗手动检测更新：无更新气泡提示；小更新当场静默下载；
+        大版本打开 GitHub Release 下载页（exe 本体变了必须重装）"""
+        import jdp_updater as _upd  # noqa: PLC0415
+        btn.disable()
+        ui.notify('正在检查更新…', timeout=3000)
+        result: dict[str, Any] = {'update': None, 'err': ''}
+
+        def _work() -> None:
+            try:
+                result['update'] = _upd.has_update()
+            except Exception as exc:  # noqa: BLE001
+                result['err'] = str(exc)
+
+        threading.Thread(target=_work, daemon=True).start()
+        state: dict[str, Any] = {}
+
+        def _apply() -> None:
+            try:
+                _upd.apply_update(
+                    lambda m: None,
+                    progress=lambda n: state.update(mb=n / 1048576))
+            except Exception as exc:  # noqa: BLE001
+                state['err'] = str(exc)
+                return
+            state['done'] = True
+
+        def _poll() -> None:
+            if result['update'] is None and not result['err']:
+                ui.timer(0.5, _poll, once=True)
+                return
+            try:
+                btn.enable()
+            except Exception:  # noqa: BLE001
+                pass  # 弹窗中途关闭等场景
+            upd = result['update']
+            if not upd:
+                ui.notify('已是最新版本' if not result['err']
+                          else f'检查失败：{result["err"]}（稍后再试）',
+                          type='positive' if not result['err'] else 'warning',
+                          timeout=5000)
+                return
+            if upd['type'] == 'major':
+                import webbrowser  # noqa: PLC0415
+                webbrowser.open(upd['url'])
+                ui.notify(f'发现新版本 {upd["tag"]}，已打开下载页，请下载安装包重新安装',
+                          type='info', timeout=8000)
+                return
+            ui.notify('发现新版本，正在下载…', type='info', timeout=4000)
+            threading.Thread(target=_apply, daemon=True).start()
+
+            def _watch() -> None:
+                if not state.get('done') and not state.get('err'):
+                    ui.timer(1.0, _watch, once=True)
+                    return
+                if state.get('done'):
+                    ui.notify(f'新版本已就绪（{state.get("mb", 0):.1f} MB），'
+                              '下次启动自动生效', type='positive', timeout=8000)
+                else:
+                    ui.notify(f'更新下载失败：{state["err"]}（稍后在关于里再试）',
+                              type='warning', timeout=8000)
+
+            ui.timer(1.0, _watch, once=True)
+
+        ui.timer(0.5, _poll, once=True)
+
     def open_about() -> None:
-        """关于弹窗：只显示程序名和版本"""
+        """关于弹窗：程序名 + 版本 + 检测更新"""
         with ui.dialog() as about_dlg, ui.card().style('min-width:280px'):
             ui.label(APP_NAME).classes('card-title').style('margin-bottom:10px')
             from jdp_widgets import kv_row
@@ -344,6 +410,9 @@ def build(page_key: str) -> None:
                 _ver = f'v{APP_VERSION}'
             kv_row('程序版本', _ver)
             with ui.row().classes('w-full justify-end').style('margin-top:10px'):
+                check_btn = ui.button('检测更新',
+                                      on_click=lambda: _check_from_about(check_btn))
+                check_btn.classes('btn-ghost')
                 ui.button('关闭', on_click=about_dlg.close).classes('btn-ghost')
         about_dlg.open()
 
