@@ -84,15 +84,12 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
             </q-td>
         ''')
     # 指定列悬停气泡：单元格内容截断显示，悬停用全局单例气泡显示全文
-    # （__jdpTipShow 挂 body 顶层 fixed 定位：不受表格滚动容器裁剪，
-    # 也不随 QTable 刷新重建 —— 稳定且与主题样式一致）
+    # （span 只挂 data-full 属性，显隐由全局事件委托统一处理，见 jdp_common）
     for field in tooltip_fields or []:
         if any(column['name'] == field for column in columns):
             table.add_slot(f'body-cell-{field}', '''
                 <q-td :props="props">
-                  <span class="cell-ellipsis"
-                        @mouseenter="__jdpTipShow($event, props.value)"
-                        @mouseleave="__jdpTipHide()">{{ props.value }}</span>
+                  <span class="cell-ellipsis" :data-full="props.value">{{ props.value }}</span>
                 </q-td>
             ''')
     # 指定列点击复制：点击单元格把完整文本复制到剪贴板（阻止行点击事件）
@@ -105,8 +102,7 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
             table.add_slot(f'body-cell-{field}', f'''
                 <q-td :props="props">
                   <span class="cell-ellipsis" style="cursor:pointer"
-                        @mouseenter="__jdpTipShow($event, props.value + '（{title}）')"
-                        @mouseleave="__jdpTipHide()"
+                        :data-full="props.value + '（{title}）'"
                         @click.stop="__jdpCopy({value_expr})">
                     {{{{ props.value }}}}
                   </span>

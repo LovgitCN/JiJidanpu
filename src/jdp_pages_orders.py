@@ -179,26 +179,22 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 return
             for r in rows:
                 proj = r['proj'] or '-'
-                # 悬停全文气泡：全局单例（__jdpTipShow），与表格气泡样式统一；
-                # 全文放 data-full 属性（html 转义），事件里由 JS 读取
+                # 悬停全文气泡：全局事件委托读 data-full（见 jdp_common），
+                # 与表格气泡样式统一；全文经 html 转义放属性里
                 tip_full = escape(proj, quote=True)
                 if key == 'orders':
                     with ui.element('div').classes('list-item clickable') \
                             .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
                         with ui.element('div').classes('list-main'):
                             ui.label(short(proj, 24)).classes('list-title') \
-                                .props(f'data-full="{tip_full}"') \
-                                .on('mouseenter', '__jdpTipShow($event)') \
-                                .on('mouseleave', '__jdpTipHide()')
+                                .props(f'data-full="{tip_full}"')
                             ui.label(f'{short(r["view"], 20)} · {r["fee"]}').classes('list-sub')
                 else:
                     with ui.element('div').classes('list-item'):
                         with ui.element('div').classes('list-main clickable') \
                                 .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
                             ui.label(short(proj, 20)).classes('list-title') \
-                                .props(f'data-full="{tip_full}"') \
-                                .on('mouseenter', '__jdpTipShow($event)') \
-                                .on('mouseleave', '__jdpTipHide()')
+                                .props(f'data-full="{tip_full}"')
                             ui.label(f'{short(r["view"], 18)} · {r["fee"]}').classes('list-sub')
                         ui.button('抢单', icon='bolt',
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \

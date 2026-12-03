@@ -277,6 +277,15 @@ window.__jdpTipHide = function () {
     var el = document.getElementById('jdp-global-tip');
     if (el) el.style.display = 'none';
 };
+/* 事件委托：任何带 data-full 属性的元素悬停即显示气泡，移开即隐藏 ——
+   元素无需自己绑定事件（NiceGUI 的 JS 字符串 handler 在部分元素上不触发） */
+(function () {
+    document.addEventListener('mouseover', function (e) {
+        var t = e.target && e.target.closest ? e.target.closest('[data-full]') : null;
+        if (t) { __jdpTipShow({ currentTarget: t }, ''); }
+        else { __jdpTipHide(); }
+    }, true);
+})();
 '''
 
 # 图片文件扩展名
