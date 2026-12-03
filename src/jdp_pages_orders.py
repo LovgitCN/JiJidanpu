@@ -212,8 +212,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
                             .props('dense no-caps').classes('btn-ghost btn-grab')
             if pages > 1:
-                with ui.row().classes('w-full items-center justify-center gap-1') \
-                        .style('margin-top:12px'):
+                with ui.row().classes('w-full items-center justify-center gap-1'):
                     prev = ui.button(icon='chevron_left', on_click=lambda _e, p=state['page'] - 1: _goto_page(key, p)) \
                         .props('dense no-caps').classes('btn-ghost')
                     ui.label(f'{state["page"]} / {pages}') \
@@ -315,14 +314,14 @@ def render_orders(ctx: dict[str, Any]) -> None:
                     card_head('我的订单', 'receipt_long')
                     count = ui.label('').classes('card-hint')
                 chips = ui.element('div').style('margin-bottom:8px')
-                box = ui.element('div').classes('w-full')
+                box = ui.element('div').classes('w-full list')
                 _list_state['orders'].update({'box': box, 'count': count, 'chips': chips})
             # 抢单大厅
             with ui.element('div').classes('card'):
                 with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
                     card_head('抢单大厅', 'local_fire_department')
                     count = ui.label('').classes('card-hint')
-                box = ui.element('div').classes('w-full')
+                box = ui.element('div').classes('w-full list')
                 _list_state['hall'].update({'box': box, 'count': count})
         # 图片框架（选中我的订单/大厅订单后在此展示）
         img_panel = ui.element('div').classes('w-full')
