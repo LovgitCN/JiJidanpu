@@ -83,15 +83,14 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
               </span>
             </q-td>
         ''')
-    # 指定列悬停气泡：单元格内容截断显示，鼠标停留时用 tooltip 展示全文。
-    # delay=400：悬停稳定后才显示，避免 tooltip 出现在单元格边缘时
-    # 「遮挡鼠标→消失→重现」的连续闪烁
+    # 指定列悬停气泡：单元格内容截断显示，悬停显示全文。
+    # 用浏览器原生 title（系统级渲染，不受 QTable 动态重渲染影响）；
+    # QTooltip 在 QTable slot 里会随表格刷新销毁重建，导致连续闪烁
     for field in tooltip_fields or []:
         if any(column['name'] == field for column in columns):
             table.add_slot(f'body-cell-{field}', '''
                 <q-td :props="props">
-                  <span class="cell-ellipsis">{{ props.value }}</span>
-                  <q-tooltip max-width="380px" delay="400" class="jdp-tooltip">{{ props.value }}</q-tooltip>
+                  <span class="cell-ellipsis" :title="props.value">{{ props.value }}</span>
                 </q-td>
             ''')
     # 指定列点击复制：点击单元格把完整文本复制到剪贴板（阻止行点击事件）
@@ -104,13 +103,10 @@ def make_table(columns: list[dict], rows: list[dict], rows_per_page: int = 8,
             table.add_slot(f'body-cell-{field}', f'''
                 <q-td :props="props">
                   <span class="cell-ellipsis" style="cursor:pointer"
-                        title="{title}"
+                        :title="props.value + '（{title}）'"
                         @click.stop="__jdpCopy({value_expr})">
                     {{{{ props.value }}}}
                   </span>
-                  <q-tooltip max-width="380px" delay="400" class="jdp-tooltip">
-                    {{{{ props.value }}}}（{title}）
-                  </q-tooltip>
                 </q-td>
             ''')
     # 动作列：渲染「抢单」按钮（点击冒泡被 @click.stop 拦下，不触发行点击）
