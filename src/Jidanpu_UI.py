@@ -411,8 +411,8 @@ def build(page_key: str) -> None:
             kv_row('程序版本', _ver)
             with ui.row().classes('w-full justify-end').style('margin-top:10px'):
                 check_btn = ui.button('检测更新',
-                                      on_click=lambda: _check_from_about(check_btn))
-                check_btn.classes('btn-ghost')
+                                      on_click=lambda: _check_from_about(check_btn)
+                                      ).classes('btn-primary')
                 ui.button('关闭', on_click=about_dlg.close).classes('btn-ghost')
         about_dlg.open()
 
