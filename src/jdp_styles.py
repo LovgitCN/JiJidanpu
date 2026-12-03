@@ -371,7 +371,7 @@ body::after {
   box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 90%, transparent);
 }
 
-.list { display: flex; flex-direction: column; gap: 12px; }
+.list { display: flex; flex-direction: column; gap: 8px; }
 .list-item {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 14px; border-radius: 11px;
@@ -391,8 +391,8 @@ body::after {
   text-shadow: 0 0 14px rgba(52, 211, 153, .35);
 }
 /* 订单管理页专属间距（页面容器挂 .orders-page；首页大厅共用 .list 不受影响） */
-.orders-page .list { gap: 16px; }
-.orders-page .list-item { padding: 13px 16px; gap: 12px; }
+.orders-page .list { gap: 22px; }
+.orders-page .list-item { padding: 13px 16px; gap: 12px; background: var(--soft-strong); }
 .orders-page .list-title { line-height: 1.9; word-break: break-all; }
 /* 列表右侧动作按钮：固定尺寸不换行（窄卡片里文字不竖排、所有按钮一致） */
 .list-item .btn-grab.q-btn {

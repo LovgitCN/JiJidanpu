@@ -467,7 +467,7 @@ def build(page_key: str) -> None:
             with ui.row().classes('w-full items-center gap-2') \
                     .style('margin-top:8px;min-height:24px'):
                 spin = ui.spinner('dots', size='sm')
-                spin.set_visible(False)
+                spin.set_visibility(False)
                 status = ui.label('').style(
                     'font-size:12.5px;color:var(--text-2);'
                     'word-break:break-all;line-height:1.6')
