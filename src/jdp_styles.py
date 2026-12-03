@@ -371,20 +371,25 @@ body::after {
   box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 90%, transparent);
 }
 
-.list { display: flex; flex-direction: column; gap: 8px; }
+.list { display: flex; flex-direction: column; gap: 12px; }
 .list-item {
   display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px; border-radius: 11px;
+  padding: 12px 14px; border-radius: 11px;
   background: var(--soft);
   border: 1px solid var(--line);
 }
 .list-item:hover { background: var(--soft-strong); }
 .list-item.clickable { cursor: pointer; }
 .list-item.clickable:hover { background: rgba(91, 140, 255, 0.10); }
-.list-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.list-title { font-size: 12.5px; color: var(--item); }
+.list-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.list-title { font-size: 13px; color: var(--item); }
 .list-sub { font-size: 11px; color: var(--muted); }
-.list-tag { font-size: 11.5px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+/* 价格标签：放大加粗 + 收入绿，一眼可辨 */
+.list-tag {
+  font-size: 14.5px; font-weight: 800; color: #34d399;
+  white-space: nowrap; letter-spacing: .2px;
+  text-shadow: 0 0 14px rgba(52, 211, 153, .35);
+}
 
 /* 「我的」页 · 近 7 日收入横向条形 */
 .trend-list { display: flex; flex-direction: column; gap: 8px; }
