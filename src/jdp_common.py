@@ -245,6 +245,8 @@ window.__jdpCopyImage = function (src) {
    这里挂 body 顶层 fixed 定位，事件驱动显隐（单例 DOM 不随表格刷新重建，
    不闪不裁剪）。show 用触发元素矩形定位，底部放不下时自动翻到上方。 */
 window.__jdpTipShow = function (evt, text) {
+    var t = evt.currentTarget || evt.target;
+    text = text || t.getAttribute('data-full') || '';
     var el = document.getElementById('jdp-global-tip');
     if (!el) {
         el = document.createElement('div');
@@ -259,7 +261,6 @@ window.__jdpTipShow = function (evt, text) {
     }
     el.textContent = text || '';
     if (!text) { el.style.display = 'none'; return; }
-    var t = evt.currentTarget || evt.target;
     var r = t.getBoundingClientRect();
     var left = r.left, top = r.bottom + 4;
     el.style.visibility = 'hidden';
