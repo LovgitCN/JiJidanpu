@@ -8,7 +8,6 @@ import json
 import threading
 import time
 from datetime import datetime
-from html import escape
 from typing import Any
 
 from nicegui import ui
@@ -73,9 +72,12 @@ def render_orders(ctx: dict[str, Any]) -> None:
     keyword = {'text': ''}
 
     # 左侧两个精简列表的状态（快照 + 容器引用，随骨架构建填充）
+    # page/per：列表分页状态（翻页保留页码，自动刷新时 clamp 到有效范围）
     _list_state: dict[str, dict[str, Any]] = {
-        'orders': {'snap': None, 'box': None, 'count': None, 'chips': None},
-        'hall': {'snap': None, 'box': None, 'count': None, 'chips': None},
+        'orders': {'key': 'orders', 'snap': None, 'box': None, 'count': None,
+                   'chips': None, 'page': 1, 'per': 6},
+        'hall': {'key': 'hall', 'snap': None, 'box': None, 'count': None,
+                 'chips': None, 'page': 1, 'per': 6},
     }
     # 底部收入表状态（数据快照 + 表格引用，用于分页状态保留与恢复）
     _income_state: dict[str, Any] = {'sig': None, 'table': None, 'pagination': None}
@@ -143,8 +145,15 @@ def render_orders(ctx: dict[str, Any]) -> None:
             items.sort(key=lambda item: _time_key(item, fields), reverse=True)
         return items
 
+    def _goto_page(key: str, page: int) -> None:
+        """翻页：清快照强制重绘（数据没变也会按新页码重建列表）"""
+        state = _list_state[key]
+        state['page'] = page
+        state['snap'] = None
+        _refresh_list(key)
+
     def _refresh_list(key: str) -> None:
-        """重建左侧精简列表：只展示 订单号 / 价格 / 订单内容"""
+        """重建精简列表：标题完整展示（长内容换行），每页 per 条 + 底部分页"""
         state = _list_state[key]
         if key == 'orders':
             items = _filtered(ORDER_FILE, _TIME_FIELDS['orders'])
@@ -167,6 +176,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
         if snap == state['snap']:
             return
         state['snap'] = snap
+        per = state['per']
+        pages = max(1, (len(rows) + per - 1) // per)
+        state['page'] = min(max(1, state['page']), pages)
+        page_rows = rows[(state['page'] - 1) * per: state['page'] * per]
         state['count'].text = f'共 {len(rows)} 条'
         if key == 'orders':
             state['chips'].clear()
@@ -177,17 +190,13 @@ def render_orders(ctx: dict[str, Any]) -> None:
             if not rows:
                 empty_state('暂无数据' if key == 'orders' else '大厅暂时没有数据', 'inbox')
                 return
-            for r in rows:
+            for r in page_rows:
                 proj = r['proj'] or '-'
-                # 悬停全文气泡：全局事件委托读 data-full（见 jdp_common），
-                # 与表格气泡样式统一；全文经 html 转义放属性里
-                tip_full = escape(proj, quote=True)
                 if key == 'orders':
                     with ui.element('div').classes('list-item clickable') \
                             .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
                         with ui.element('div').classes('list-main'):
-                            ui.label(short(proj, 24)).classes('list-title') \
-                                .props(f'data-full="{tip_full}"')
+                            ui.label(proj).classes('list-title')
                             with ui.row().classes('items-center gap-2').style('flex-wrap:nowrap'):
                                 ui.label(short(r['view'], 20)).classes('list-sub')
                                 ui.label(r['fee']).classes('list-tag')
@@ -195,14 +204,26 @@ def render_orders(ctx: dict[str, Any]) -> None:
                     with ui.element('div').classes('list-item'):
                         with ui.element('div').classes('list-main clickable') \
                                 .on('click', lambda _e, oid=r['oid']: show_order_images(oid)):
-                            ui.label(short(proj, 20)).classes('list-title') \
-                                .props(f'data-full="{tip_full}"')
+                            ui.label(proj).classes('list-title')
                             with ui.row().classes('items-center gap-2').style('flex-wrap:nowrap'):
                                 ui.label(short(r['view'], 18)).classes('list-sub')
                                 ui.label(r['fee']).classes('list-tag')
                         ui.button('抢单', icon='bolt',
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
                             .props('dense no-caps').classes('btn-ghost')
+            if pages > 1:
+                with ui.row().classes('w-full items-center justify-center gap-1') \
+                        .style('margin-top:12px'):
+                    prev = ui.button(icon='chevron_left', on_click=lambda _e, p=state['page'] - 1: _goto_page(key, p)) \
+                        .props('dense no-caps').classes('btn-ghost')
+                    ui.label(f'{state["page"]} / {pages}') \
+                        .style('font-size:12px;color:var(--text-2);min-width:52px;text-align:center')
+                    nxt = ui.button(icon='chevron_right', on_click=lambda _e, p=state['page'] + 1: _goto_page(key, p)) \
+                        .props('dense no-caps').classes('btn-ghost')
+                    if state['page'] <= 1:
+                        prev.props('disable')
+                    if state['page'] >= pages:
+                        nxt.props('disable')
 
     def _refresh_income() -> None:
         """重建底部收入全字段表格（数据快照比对 + 分页状态保留）"""
@@ -283,26 +304,26 @@ def render_orders(ctx: dict[str, Any]) -> None:
 
     # ---------- 页面骨架 ----------
     with ui.element('div').classes('stack'):
-        # 上半区：左侧两个精简列表（1.65fr）+ 右侧图片框架（1fr），窄窗口自动换单列
-        with ui.element('div').classes('grid-main'):
-            with ui.element('div').classes('stack'):
-                # 我的订单
-                with ui.element('div').classes('card'):
-                    with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
-                        card_head('我的订单', 'receipt_long')
-                        count = ui.label('').classes('card-hint')
-                    chips = ui.element('div').style('margin-bottom:8px')
-                    box = ui.element('div').classes('w-full')
-                    _list_state['orders'].update({'box': box, 'count': count, 'chips': chips})
-                # 抢单大厅
-                with ui.element('div').classes('card'):
-                    with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
-                        card_head('抢单大厅', 'local_fire_department')
-                        count = ui.label('').classes('card-hint')
-                    box = ui.element('div').classes('w-full')
-                    _list_state['hall'].update({'box': box, 'count': count})
-            # 右列：图片框架（选中我的订单/大厅订单后在此展示）
-            img_panel = ui.element('div').classes('w-full')
+        # 上半区：两个列表并排铺满整行（窄窗口自动换单列），
+        # 图片框架独占下一整行 —— 空闲时不再浪费右侧空白，看图时是全宽大图
+        with ui.element('div').classes('grid-2'):
+            # 我的订单
+            with ui.element('div').classes('card'):
+                with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
+                    card_head('我的订单', 'receipt_long')
+                    count = ui.label('').classes('card-hint')
+                chips = ui.element('div').style('margin-bottom:8px')
+                box = ui.element('div').classes('w-full')
+                _list_state['orders'].update({'box': box, 'count': count, 'chips': chips})
+            # 抢单大厅
+            with ui.element('div').classes('card'):
+                with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
+                    card_head('抢单大厅', 'local_fire_department')
+                    count = ui.label('').classes('card-hint')
+                box = ui.element('div').classes('w-full')
+                _list_state['hall'].update({'box': box, 'count': count})
+        # 图片框架（选中我的订单/大厅订单后在此展示）
+        img_panel = ui.element('div').classes('w-full')
         # 下半区：订单收入全字段表格
         with ui.element('div').classes('card'):
             with ui.element('div').classes('toolbar').style('margin-bottom:12px'):
