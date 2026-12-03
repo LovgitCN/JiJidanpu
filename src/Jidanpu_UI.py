@@ -146,6 +146,29 @@ ui.add_head_html(DRAG_JS, shared=True)
 # 小更新静默下载覆盖（气泡提示下次启动生效）；大版本弹窗引导下载安装包。
 # 回调在后台线程，不能碰 NiceGUI 元素，一律经共享 dict + ui.timer 轮询取回。
 # --------------------------------------------------------------------------- #
+# 静默更新就绪标志：下载覆盖完成后置 True，build 时据此渲染右下角
+# 「重启升级」悬浮按钮（进程生命周期内持续显示，直到真正重启生效）
+UPDATE_READY: dict[str, bool] = {'ready': False}
+
+
+def _restart_now() -> None:
+    """悬浮按钮回调：立即重启应用使新版本生效（restart_app 内含清场链）"""
+    ui.notify('正在重启应用…', type='info', timeout=3000)
+    import jdp_updater  # noqa: PLC0415
+    jdp_updater.restart_app()
+
+
+def _render_update_ready() -> None:
+    """右下角悬浮「重启升级」按钮：不打断当前操作，用户点一下即重启生效"""
+    if globals().get('_UPDATE_READY_RENDERED'):
+        return  # 本次页面构建里已渲染（静默完成和 build 可能都调）
+    globals()['_UPDATE_READY_RENDERED'] = True
+    with ui.element('div').style(
+            'position:fixed; right:24px; bottom:26px; z-index:9000;'):
+        ui.button('新版本已就绪·点击重启', icon='restart_alt', on_click=_restart_now) \
+            .classes('btn-primary')
+
+
 def _check_app_update(page: Any) -> None:
     import jdp_updater as _upd  # noqa: PLC0415
 
@@ -248,7 +271,9 @@ def _check_app_update(page: Any) -> None:
                 ui.timer(1.0, _watch, once=True)
                 return
             if ph.get('done'):
-                ui.notify(f'新版本已就绪（已下载 {ph["mb"]:.1f} MB），下次启动自动生效',
+                UPDATE_READY['ready'] = True
+                _render_update_ready()
+                ui.notify(f'新版本已就绪（已下载 {ph["mb"]:.1f} MB），点击右下角按钮立即重启生效',
                           type='positive', timeout=8000)
             else:
                 ui.notify(f'自动更新失败：{ph["err"]}（下次启动再试）',
@@ -314,6 +339,12 @@ def build(page_key: str) -> None:
     if NATIVE and getattr(sys, 'frozen', False) and not globals().get('_UPDATE_CHECKED'):
         globals()['_UPDATE_CHECKED'] = True
         ui.timer(0.5, lambda: _check_app_update(build), once=True)
+
+    # 静默更新已就绪：切页重建后仍要在右下角常驻重启按钮
+    # （_UPDATE_READY_RENDERED 是防同页重复渲染的守卫，每次 build 重置）
+    if NATIVE and getattr(sys, 'frozen', False) and UPDATE_READY['ready']:
+        globals().pop('_UPDATE_READY_RENDERED', None)
+        _render_update_ready()
 
     frameless = NATIVE and str(SETTINGS.get('window_style', 'frameless')) != 'native'
     data = overview()
@@ -388,8 +419,11 @@ def build(page_key: str) -> None:
                     ui.timer(1.0, _watch, once=True)
                     return
                 if state.get('done'):
+                    UPDATE_READY['ready'] = True
+                    _render_update_ready()
                     ui.notify(f'新版本已就绪（{state.get("mb", 0):.1f} MB），'
-                              '下次启动自动生效', type='positive', timeout=8000)
+                              '点击右下角按钮立即重启生效',
+                              type='positive', timeout=8000)
                 else:
                     ui.notify(f'更新下载失败：{state["err"]}（稍后在关于里再试）',
                               type='warning', timeout=8000)
