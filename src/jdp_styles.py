@@ -382,7 +382,7 @@ body::after {
 .list-item.clickable { cursor: pointer; }
 .list-item.clickable:hover { background: rgba(91, 140, 255, 0.10); }
 .list-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 auto; }
-.list-title { font-size: 13px; color: var(--item); line-height: 1.55; word-break: break-all; }
+.list-title { font-size: 13px; color: var(--item); line-height: 1.9; word-break: break-all; }
 .list-sub { font-size: 11px; color: var(--muted); }
 /* 价格标签：放大加粗 + 收入绿，一眼可辨 */
 .list-tag {
