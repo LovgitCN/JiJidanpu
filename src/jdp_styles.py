@@ -445,28 +445,13 @@ body::after {
 .sta-menu .q-item:nth-child(3) .q-item__label { color: var(--pill-danger) !important; }
 .sta-menu .q-item:nth-child(4) .q-item__label { color: var(--pill-hot) !important; }
 
-/* 单元格内容截断：悬停用纯 CSS 气泡显示全文（不依赖 Quasar tooltip，
-   QTable 动态 slot 里 QTooltip 随表格刷新销毁重建会连续闪烁，原生 title
-   样式又与主题不符 —— ::after 方案既稳定又跟主题一致） */
+/* 单元格内容截断：悬停全文用全局单例气泡（__jdpTipShow，见 jdp_common），
+   气泡样式在 JS 里内联 —— 不依赖 Quasar tooltip（QTable slot 里会闪烁），
+   也不在单元格内渲染（滚动容器 overflow 会裁剪） */
 .cell-ellipsis {
   display: inline-block; max-width: 300px; vertical-align: bottom;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.cell-tip-wrap { position: relative; }
-.cell-tip-wrap::after {
-  content: attr(data-full);
-  display: none;
-  position: absolute; left: 0; top: 100%; z-index: 4000;
-  max-width: 380px; margin-top: 2px;
-  white-space: pre-wrap; word-break: break-all;
-  background: var(--card-bg, #1a2029); color: var(--text-main, #e8eaf0);
-  border: 1px solid rgba(255, 255, 255, .14);
-  border-radius: 8px; padding: 8px 10px;
-  font-size: 12.5px; line-height: 1.5; text-align: left;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
-  pointer-events: none;          /* 气泡不挡鼠标，杜绝遮挡触发的闪烁 */
-}
-.cell-tip-wrap:hover::after { display: block; }
 .jdp-tooltip { font-size: 12.5px; line-height: 1.5; word-break: break-all; }
 
 /* ---------------- 表单控件 ---------------- */
@@ -759,7 +744,7 @@ html[data-theme="light"] .q-field--focused .q-field__label { color: var(--menu-a
 }
 
 .hall-tip-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: #fff;
   line-height: 1.5;
@@ -769,13 +754,13 @@ html[data-theme="light"] .q-field--focused .q-field__label { color: var(--menu-a
 }
 
 .hall-tip-line {
-  font-size: 11.5px;
-  color: #9aa3b2;
+  font-size: 12.5px;
+  color: #a8b1c0;
   line-height: 1.6;
 }
 
 .hall-tip-price {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   color: #34d399;
   margin-top: 6px;

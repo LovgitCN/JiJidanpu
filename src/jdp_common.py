@@ -241,6 +241,41 @@ window.__jdpCopyImage = function (src) {
     img.onerror = function () { msg('图片加载失败', 'negative'); };
     img.src = src;
 };
+/* 全局单例悬停气泡：表格滚动容器 overflow 会裁掉单元格内渲染的气泡，
+   这里挂 body 顶层 fixed 定位，事件驱动显隐（单例 DOM 不随表格刷新重建，
+   不闪不裁剪）。show 用触发元素矩形定位，底部放不下时自动翻到上方。 */
+window.__jdpTipShow = function (evt, text) {
+    var el = document.getElementById('jdp-global-tip');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'jdp-global-tip';
+        el.style.cssText = 'position:fixed;z-index:9999;display:none;' +
+            'max-width:380px;white-space:pre-wrap;word-break:break-all;' +
+            'background:rgba(24,27,35,.97);color:#e8eaf0;' +
+            'border:1px solid rgba(255,255,255,.14);border-radius:8px;' +
+            'padding:8px 10px;font-size:12.5px;line-height:1.5;text-align:left;' +
+            'box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none;';
+        document.body.appendChild(el);
+    }
+    el.textContent = text || '';
+    if (!text) { el.style.display = 'none'; return; }
+    var t = evt.currentTarget || evt.target;
+    var r = t.getBoundingClientRect();
+    var left = r.left, top = r.bottom + 4;
+    el.style.visibility = 'hidden';
+    el.style.display = 'block';
+    var w = el.offsetWidth, h = el.offsetHeight;
+    if (left + w > window.innerWidth - 8) left = window.innerWidth - 8 - w;
+    if (left < 8) left = 8;
+    if (top + h > window.innerHeight - 8) top = r.top - h - 4;
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    el.style.visibility = 'visible';
+};
+window.__jdpTipHide = function () {
+    var el = document.getElementById('jdp-global-tip');
+    if (el) el.style.display = 'none';
+};
 '''
 
 # 图片文件扩展名
