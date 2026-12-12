@@ -294,7 +294,7 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
                     _fast_notify(f'刷新太快啦，{int(left) + 1} 秒后再试', type='warning')
                     return
                 refresh_state['until'] = time.time() + 30
-                _fetch_data(force=True)
+                _fetch_all()
 
             def _cd_tick() -> None:
                 left = refresh_state['until'] - time.time()
@@ -313,6 +313,22 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'
             'padding:10px 12px')
 
+    def _apply_data(result: Any, err: str, token: str) -> None:
+        """把一次今日数据查询结果回填到 UI（当前账号数据 + 签到行 + 账号命名）"""
+        state['data'] = result
+        state['err'] = err
+        # 顺手更新签到状态（缓存优先 + 今日服务器态兜底）与未命名账号的角色名
+        if result:
+            for acc in get_accounts():
+                if acc['token'] == token:
+                    state['signin'].setdefault(
+                        token, '已签到' if signin_state(token) else '未签到')
+                    if not acc['name']:
+                        save_account(token, result['role'])
+                        _refresh_accounts()
+            _refresh_signin_rows()
+        _render_data()
+
     def _fetch_data(force: bool = False, silent: bool = False) -> None:
         token = str(SETTINGS.get('wuwa_token') or '')
         if not token:
@@ -320,24 +336,9 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
             _render_data()
             return
 
-        def _apply(result: Any, err: str) -> None:
-            state['data'] = result
-            state['err'] = err
-            # 顺手更新签到状态（缓存优先 + 今日服务器态兜底）与未命名账号的角色名
-            if result:
-                for acc in get_accounts():
-                    if acc['token'] == token:
-                        state['signin'].setdefault(
-                            token, '已签到' if signin_state(token) else '未签到')
-                        if not acc['name']:
-                            save_account(token, result['role'])
-                            _refresh_accounts()
-                _refresh_signin_rows()
-            _render_data()
-
         # 缓存优先：force=False 先读缓存文件（没有才请求）；刷新按钮强制实时
         def _apply_wrap(result: Any, err: str) -> None:
-            _apply(result, err)
+            _apply_data(result, err, token)
             if force and not silent:  # 手动刷新给出结果反馈
                 if err:
                     _fast_notify(f'刷新失败：{err}', type='negative')
@@ -346,6 +347,66 @@ def render_wuwa(ctx: dict[str, Any]) -> None:
 
         _bg_run(lambda: refresh_widget(token) if force else get_widget_cached(token),
                 _apply_wrap)
+
+    def _fetch_all() -> None:
+        """批量刷新：全部账号并行实时拉取，全部完成后一次性回 UI 更新。
+
+        之前是「刷新当前账号 + 30s 冷却」，多账号要一轮轮等；现在点一次
+        刷新所有账号同时发请求（互不等待），30s 冷却只防连点。
+        当前账号的数据刷新后展示在今日数据卡里，其余账号只更新缓存。
+        """
+        accs = get_accounts()
+        if not accs:
+            _fast_notify('还没有账号，请先添加账号', type='warning')
+            return
+        results: dict[str, tuple[Any, str]] = {}
+        _lock = threading.Lock()
+        summary: dict[str, Any] = {}
+        cur_token = str(SETTINGS.get('wuwa_token') or '')
+
+        def _run() -> tuple[Any, str]:
+            threads = []
+
+            def _one(token: str) -> None:
+                try:
+                    d = refresh_widget(token)
+                    with _lock:
+                        results[token] = (d, '')
+                except Exception as exc:  # noqa: BLE001 - 失败汇总到通知
+                    with _lock:
+                        results[token] = (None, str(exc))
+
+            for acc in accs:
+                t = threading.Thread(target=_one, args=(acc['token'],), daemon=True)
+                t.start()
+                threads.append(t)
+            for t in threads:
+                t.join()
+            ok = sum(1 for d, e in results.values() if not e)
+            summary['ok'] = ok
+            summary['fails'] = [
+                (acc.get('name') or f'账号{i + 1}')
+                for i, acc in enumerate(accs)
+                if (results.get(acc['token']) or (None, ''))[1]
+            ]
+            cur = cur_token
+            data, err = results.get(cur, (None, ''))
+            return data, err
+
+        def _apply_all(result: Any, err: str) -> None:
+            # 当前账号数据 + 签到行/账号名，与单账号刷新同一套更新逻辑
+            _apply_data(result, err, cur_token)
+            ok = int(summary.get('ok') or 0)
+            fails = list(summary.get('fails') or [])
+            if not fails:
+                _fast_notify(f'已刷新全部 {ok} 个账号', type='positive')
+            elif ok:
+                _fast_notify(f'刷新完成：{ok} 成功，{len(fails)} 失败（{"、".join(fails)}）',
+                             type='warning')
+            else:
+                _fast_notify(f'刷新失败：{"、".join(fails)}', type='negative')
+
+        _bg_run(_run, _apply_all)
 
     def _render_data() -> None:
         data = state['data']
