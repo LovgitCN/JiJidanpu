@@ -323,6 +323,8 @@ def render_home(ctx: dict[str, Any]) -> None:
 
                         def _apply() -> None:
                             if not result:
+                                # 签到链路要发两三个请求，常超 0.8s → 继续轮询
+                                ui.timer(0.8, _apply, once=True)
                                 return  # 还在请求中，下一轮再看
                             if 'err' in result:
                                 _fast_notify(f'签到失败：{result["err"]}',
@@ -435,7 +437,10 @@ def render_home(ctx: dict[str, Any]) -> None:
 
                     def _apply() -> None:
                         if 'data' not in result and 'err' not in result:
-                            return  # 还在请求中，下一轮再看
+                            # 还在请求中 → 继续轮询等它完成（实时接口常超 0.8s，
+                            # 一次性 timer 会直接放弃，数据要切页才更新）
+                            ui.timer(0.5, _apply, once=True)
+                            return
                         wuwa_state['data'] = result.get('data')
                         wuwa_state['err'] = str(result.get('err') or '')
                         _render_wuwa()
