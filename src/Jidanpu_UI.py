@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -141,148 +142,6 @@ DRAG_JS = '<script>' + drag_support_js() + '</script>'
 ui.add_head_html(f'<style>{CSS}</style>', shared=True)
 ui.add_head_html(DRAG_JS, shared=True)
 
-# --------------------------------------------------------------------------- #
-# 应用内更新检查（打包版）：后台线程查 GitHub → ui.timer 链轮询取结果 →
-# 小更新静默下载覆盖（气泡提示下次启动生效）；大版本弹窗引导下载安装包。
-# 回调在后台线程，不能碰 NiceGUI 元素，一律经共享 dict + ui.timer 轮询取回。
-# --------------------------------------------------------------------------- #
-# 静默更新就绪标志：下载覆盖完成后置 True，build 时据此渲染右下角
-# 「重启升级」悬浮按钮（进程生命周期内持续显示，直到真正重启生效）
-UPDATE_READY: dict[str, bool] = {'ready': False}
-
-
-def _restart_now() -> None:
-    """悬浮按钮回调：立即重启应用使新版本生效（restart_app 内含清场链）"""
-    ui.notify('正在重启应用…', type='info', timeout=3000)
-    import jdp_updater  # noqa: PLC0415
-    jdp_updater.restart_app()
-
-
-def _render_update_ready() -> None:
-    """右下角悬浮「重启升级」按钮：不打断当前操作，用户点一下即重启生效"""
-    if globals().get('_UPDATE_READY_RENDERED'):
-        return  # 本次页面构建里已渲染（静默完成和 build 可能都调）
-    globals()['_UPDATE_READY_RENDERED'] = True
-    with ui.element('div').style(
-            'position:fixed; right:24px; bottom:26px; z-index:9000;'):
-        ui.button('新版本已就绪·点击重启', icon='restart_alt', on_click=_restart_now) \
-            .classes('btn-primary')
-
-
-def _check_app_update(page: Any) -> None:
-    import jdp_updater as _upd  # noqa: PLC0415
-
-    result: dict[str, Any] = {'update': None, 'err': ''}
-
-    def _work() -> None:
-        try:
-            update = _upd.has_update()
-        except Exception as exc:  # noqa: BLE001
-            result['err'] = str(exc)
-            return
-        result['update'] = update
-
-    threading.Thread(target=_work, daemon=True).start()
-
-    def _do_update(dlg: Any) -> None:
-        dlg.close()
-        # 进度弹窗：下载线程只写共享 dict，UI 用 ui.timer 轮询刷新
-        # （codeload 是 chunked 响应没有总大小，只能显示已下载量）
-        state: dict[str, Any] = {'mb': 0.0, 'phase': 'download', 'err': ''}
-
-        with ui.dialog() as pdlg, ui.card().style('min-width:420px'):
-            ui.label('正在更新').classes('card-title')
-            state_lab = ui.label('准备下载…').classes('card-hint')
-            bar = ui.linear_progress(value=0, show_value=False).props('indeterminate')
-
-        def _tick() -> None:
-            if state['err']:
-                bar.style('display:none')
-                state_lab.classes(replace='text-red').style('margin-top:4px')
-                state_lab.set_text(f'更新失败：{state["err"]}')
-                return
-            if state['phase'] == 'download':
-                state_lab.set_text(f'已下载 {state["mb"]:.1f} MB…')
-            else:
-                state_lab.set_text('正在覆盖业务代码…')
-            ui.timer(0.4, _tick, once=True)
-
-        pdlg.open()
-        ui.timer(0.4, _tick, once=True)
-
-        def _apply() -> None:
-            import ctypes  # noqa: PLC0415
-            try:
-                _upd.apply_update(
-                    lambda m: state.update(phase='apply'),
-                    progress=lambda n: state.update(mb=n / 1048576))
-            except Exception as exc:  # noqa: BLE001
-                state['err'] = str(exc)
-                ctypes.windll.user32.MessageBoxW(
-                    0, f'更新失败：{exc}', '应用更新', 0x10)
-                return
-            _upd.restart_app()
-            ctypes.windll.user32.MessageBoxW(
-                0, '更新完成，点击确定重启应用。', '应用更新', 0x40)
-            os._exit(0)
-
-        threading.Thread(target=_apply, daemon=True).start()
-
-    def _poll() -> None:
-        if result['update'] is None and not result['err']:
-            ui.timer(0.5, _poll, once=True)
-            return
-        update = result['update']
-        if not update:
-            return  # 无更新或检查失败：静默
-        if update['type'] == 'major':
-            # 大版本：exe 本体可能变化，引导用户下载完整安装包（变更说明见 Release 页）
-            import webbrowser  # noqa: PLC0415
-            with ui.dialog() as dlg, ui.card().style('min-width:420px'):
-                ui.label(f'发现新版本 {update["tag"]}').classes('card-title')
-                ui.label('该版本包含程序主体更新，请在 GitHub 下载最新安装包重新安装；'
-                         '版本变动说明见 Release 页。') \
-                    .style('white-space:pre-wrap; margin-top:4px')
-                with ui.row().classes('w-full justify-end').style('margin-top:12px'):
-                    ui.button('下次再说', on_click=dlg.close).classes('btn-ghost')
-                    ui.button('打开下载页', on_click=lambda: (
-                        webbrowser.open(update['url']), dlg.close())).classes('btn-primary')
-            dlg.open()
-            return
-        # 小更新：静默增量——后台直接下载覆盖业务代码（运行中的进程代码
-        # 已在内存不受影响），完成后气泡提示下次启动生效，不弹窗不打断
-        result['phase'] = {'mb': 0.0, 'err': ''}
-
-        def _apply() -> None:
-            try:
-                _upd.apply_update(
-                    lambda m: None,
-                    progress=lambda n: result['phase'].update(mb=n / 1048576))
-            except Exception as exc:  # noqa: BLE001
-                result['phase']['err'] = str(exc)
-                return
-            result['phase']['done'] = True
-
-        threading.Thread(target=_apply, daemon=True).start()
-
-        def _watch() -> None:
-            ph = result['phase']
-            if not ph.get('done') and not ph['err']:
-                ui.timer(1.0, _watch, once=True)
-                return
-            if ph.get('done'):
-                UPDATE_READY['ready'] = True
-                _render_update_ready()
-                ui.notify(f'新版本已就绪（已下载 {ph["mb"]:.1f} MB），点击右下角按钮立即重启生效',
-                          type='positive', timeout=8000)
-            else:
-                ui.notify(f'自动更新失败：{ph["err"]}（下次启动再试）',
-                          type='warning', timeout=8000)
-
-        ui.timer(1.0, _watch, once=True)
-
-    ui.timer(0.5, _poll, once=True)
-
 
 # --------------------------------------------------------------------------- #
 # 页面骨架
@@ -333,19 +192,6 @@ def build(page_key: str) -> None:
         ui.navigate.to('/login')
 
     ui.timer(30, _watch_login_expired)
-
-    # 应用内更新（打包版专用）：启动后立即后台检查 GitHub 新版本，有更新弹
-    # 确认框。整个进程生命周期只检查一次（build 在切页时会重新执行）。
-    if NATIVE and getattr(sys, 'frozen', False) and not globals().get('_UPDATE_CHECKED'):
-        globals()['_UPDATE_CHECKED'] = True
-        ui.timer(0.5, lambda: _check_app_update(build), once=True)
-
-    # 静默更新已就绪：切页重建后仍要在右下角常驻重启按钮
-    # （_UPDATE_READY_RENDERED 是防同页重复渲染的守卫，每次 build 重置）
-    if NATIVE and getattr(sys, 'frozen', False) and UPDATE_READY['ready']:
-        globals().pop('_UPDATE_READY_RENDERED', None)
-        _render_update_ready()
-
     frameless = NATIVE and str(SETTINGS.get('window_style', 'frameless')) != 'native'
     data = overview()
 
@@ -363,119 +209,19 @@ def build(page_key: str) -> None:
         ui.notify('纯享模式已开启，点标题栏右上角图片按钮恢复' if SETTINGS['zen_mode']
                   else '已退出纯享模式', type='info', timeout=2500)
 
-    def _check_from_about(btn: Any, spin: Any, status: Any) -> None:
-        """关于弹窗手动检测更新：状态常驻显示在弹窗内（不会一闪而过）。
-        无更新 → 绿字；检查失败 → 红字带原因；小更新当场静默下载并实时显示
-        进度；大版本打开 GitHub Release 下载页（exe 本体变了必须重装）。"""
-        import jdp_updater as _upd  # noqa: PLC0415
-
-        def _busy(on: bool) -> None:
-            try:
-                spin.set_visibility(on)
-                if on:
-                    btn.disable()
-                else:
-                    btn.enable()
-            except Exception:  # noqa: BLE001
-                pass  # 弹窗中途关闭等场景
-
-        btn.disable()
-        _busy(True)
-        status.style('color:var(--text-2)')
-        status.text = '正在检查更新，通常几秒内完成…'
-        result: dict[str, Any] = {'update': None, 'err': ''}
-
-        def _work() -> None:
-            try:
-                result['update'] = _upd.has_update()
-            except Exception as exc:  # noqa: BLE001
-                result['err'] = str(exc)
-
-        threading.Thread(target=_work, daemon=True).start()
-        state: dict[str, Any] = {}
-
-        def _apply() -> None:
-            try:
-                _upd.apply_update(
-                    lambda m: None,
-                    progress=lambda n: state.update(mb=n / 1048576))
-            except Exception as exc:  # noqa: BLE001
-                state['err'] = str(exc)
-                return
-            state['done'] = True
-
-        def _poll() -> None:
-            if result['update'] is None and not result['err']:
-                ui.timer(0.5, _poll, once=True)
-                return
-            _busy(False)
-            upd = result['update']
-            if not upd:
-                if result['err']:
-                    status.style('color:var(--pill-danger)')
-                    status.text = f'检查失败：{result["err"]}（稍后再试）'
-                else:
-                    status.style('color:var(--pill-ok)')
-                    status.text = '已是最新版本'
-                return
-            if upd['type'] == 'major':
-                import webbrowser  # noqa: PLC0415
-                webbrowser.open(upd['url'])
-                status.style('color:var(--pill-warn)')
-                status.text = (f'发现新版本 {upd["tag"]}：这是大版本更新，'
-                               '已打开下载页，请下载安装包重新安装')
-                return
-            # 小版本：当场静默下载，进度实时写进状态栏
-            status.text = f'发现新版本 {upd["tag"]}，正在下载…'
-            threading.Thread(target=_apply, daemon=True).start()
-
-            def _watch() -> None:
-                if state.get('err'):
-                    _busy(False)
-                    status.style('color:var(--pill-danger)')
-                    status.text = f'下载失败：{state["err"]}（稍后在关于里再试）'
-                    return
-                if not state.get('done'):
-                    _busy(True)
-                    status.text = (f'发现新版本 {upd["tag"]}，正在下载… '
-                                   f'{state.get("mb", 0):.1f} MB')
-                    ui.timer(1.0, _watch, once=True)
-                    return
-                _busy(False)
-                UPDATE_READY['ready'] = True
-                _render_update_ready()
-                status.style('color:var(--pill-ok)')
-                status.text = (f'新版本 {upd["tag"]} 已就绪'
-                               f'（{state.get("mb", 0):.1f} MB），'
-                               '点右下角按钮立即重启生效')
-
-            ui.timer(1.0, _watch, once=True)
-
-        ui.timer(0.5, _poll, once=True)
-
     def open_about() -> None:
-        """关于弹窗：程序名 + 版本 + 检测更新（状态常驻显示在弹窗内）"""
-        with ui.dialog() as about_dlg, ui.card().style('min-width:320px'):
+        """关于弹窗：程序名 + 版本"""
+        with ui.dialog() as about_dlg, ui.card().style('min-width:280px'):
             ui.label(APP_NAME).classes('card-title').style('margin-bottom:10px')
             from jdp_widgets import kv_row
             try:
-                import jdp_updater as _upd  # noqa: PLC0415
-                _ver = _upd.current_commit().get('version') or f'v{APP_VERSION}'
+                from jdp_common import APP_DIR  # noqa: PLC0415
+                _ver = json.loads((APP_DIR / 'version.json').read_text(
+                    encoding='utf-8')).get('version') or f'v{APP_VERSION}'
             except Exception:  # noqa: BLE001
                 _ver = f'v{APP_VERSION}'
             kv_row('程序版本', _ver)
-            with ui.row().classes('w-full items-center gap-2') \
-                    .style('margin-top:8px;min-height:24px'):
-                spin = ui.spinner('dots', size='sm')
-                spin.set_visibility(False)
-                status = ui.label('').style(
-                    'font-size:12.5px;color:var(--text-2);'
-                    'word-break:break-all;line-height:1.6')
-            with ui.row().classes('w-full justify-end').style('margin-top:10px'):
-                check_btn = ui.button(
-                    '检测更新',
-                    on_click=lambda: _check_from_about(check_btn, spin, status)
-                ).classes('btn-primary')
+            with ui.row().classes('w-full justify-end').style('margin-top:12px'):
                 ui.button('关闭', on_click=about_dlg.close).classes('btn-ghost')
         about_dlg.open()
 
