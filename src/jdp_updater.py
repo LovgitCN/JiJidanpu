@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -26,7 +27,15 @@ REPO = 'LovgitCN/JiJidanpu'
 COMMITS_API = f'https://api.github.com/repos/{REPO}/commits/main'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
 ZIP_URL = f'https://codeload.github.com/{REPO}/zip/refs/heads/main'
-TIMEOUT = 30
+# 下载镜像回退（gh-proxy 类前缀站，逐个尝试直到成功——国内直连 GitHub 不稳）
+_ZIP_MIRRORS = [
+    ZIP_URL,
+    f'https://ghproxy.net/https://github.com/{REPO}/archive/refs/heads/main.zip',
+    f'https://mirror.ghproxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
+    f'https://gh-proxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
+]
+# 连接 6 秒 / 读 15 秒快速失败，不再干等 30 秒才知道连不上
+TIMEOUT = (6, 15)
 
 
 def _app_dir() -> Path:
@@ -99,13 +108,23 @@ def has_update() -> dict[str, Any] | None:
       （exe 本体可能变化，应用内覆盖 app 目录不够）；
     - {'type': 'minor'}：Release 版本相同但 main 有新 commit → 小改动，
       应用内增量更新（只覆盖 app\ 目录）。
+
+    两个查询并行发（国内网络慢，串行等两轮太折磨）；全连不上时抛
+    RuntimeError（调用方区分「确认无更新」与「网络失败」，不再误报）。
     """
     local = current_commit()
-    rel = check_release()
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        rel_future = ex.submit(check_release)
+        remote_future = ex.submit(check_remote)
+        rel = rel_future.result()
+        remote = remote_future.result()
+    if rel is None and remote is None:
+        raise RuntimeError('无法连接 GitHub（国内网络波动），请稍后重试')
     if rel and rel['tag'] != (local.get('version') or ''):
         return {'type': 'major', 'tag': rel['tag'], 'url': rel['url']}
-    remote = check_remote()
-    if remote and remote['sha'] != (local.get('sha') or ''):
+    if remote is None:
+        raise RuntimeError('GitHub 连接不稳定（查不到最新提交），请稍后重试')
+    if remote['sha'] != (local.get('sha') or ''):
         return {'type': 'minor'}
     return None
 
@@ -158,14 +177,30 @@ def apply_update(log: Callable[[str], None],
     log('下载更新包…')
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = Path(tmp) / 'update.zip'
-        with requests.get(ZIP_URL, stream=True, timeout=120) as resp:
-            resp.raise_for_status()
-            with open(zip_path, 'wb') as f:
-                for chunk in resp.iter_content(64 * 1024):
-                    if chunk:
-                        f.write(chunk)
-                        if progress:
-                            progress(f.tell())
+        # 镜像回退：直连 codeload 失败就换 gh-proxy 类镜像逐个试，
+        # 国内网络直连 GitHub 经常超时，有个回退源成功率高一截
+        last_err = ''
+        done = False
+        for url in _ZIP_MIRRORS:
+            try:
+                with requests.get(url, stream=True, timeout=(6, 60)) as resp:
+                    if resp.status_code != 200:
+                        host = url.split('//')[1].split('/')[0]
+                        last_err = f'{host} 返回 HTTP {resp.status_code}'
+                        continue
+                    with open(zip_path, 'wb') as f:
+                        for chunk in resp.iter_content(64 * 1024):
+                            if chunk:
+                                f.write(chunk)
+                                if progress:
+                                    progress(f.tell())
+                done = True
+                break
+            except requests.RequestException as exc:
+                last_err = str(exc)
+                continue
+        if not done:
+            raise RuntimeError(f'下载失败（各下载源均不可达）：{last_err}')
         log('应用更新（覆盖业务代码）…')
         _copy_from_zip(zip_path, log)
     _version_file().write_text(json.dumps({
