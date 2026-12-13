@@ -375,8 +375,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
         if state['box'] is None:
             return  # 骨架还没建好（异常时序保护）
         # 1) 本地图片目录 = 接单历史（按目录修改时间倒序，最近接的在前）
+        # 排除「私_」前缀目录——私单与平台订单无关，由用户在私单页自己管理
         try:
-            dirs = sorted((d for d in IMG_DIR.iterdir() if d.is_dir()),
+            dirs = sorted((d for d in IMG_DIR.iterdir()
+                           if d.is_dir() and not d.name.startswith('私_')),
                           key=lambda d: d.stat().st_mtime, reverse=True) \
                 if IMG_DIR.exists() else []
         except OSError:
