@@ -404,16 +404,8 @@ body::after {
 /* 历史订单删除按钮：危险红，提示这是破坏性操作 */
 .list-item .btn-del.q-btn { color: var(--pill-danger); }
 .list-item .btn-del.q-btn:hover { background: rgba(239, 68, 68, 0.10); }
-/* 历史订单行按结算状态整行染色（鲜艳可辨）：绿=已清算 黄=未清算 蓝=无记录 */
-.orders-page .list-item.hist-ok {
-  background: rgba(52, 211, 153, 0.13); border-color: rgba(52, 211, 153, 0.45);
-}
-.orders-page .list-item.hist-warn {
-  background: rgba(251, 191, 36, 0.13); border-color: rgba(251, 191, 36, 0.45);
-}
-.orders-page .list-item.hist-info {
-  background: rgba(96, 165, 250, 0.12); border-color: rgba(96, 165, 250, 0.40);
-}
+/* 订单管理页单号文字加深（--muted → --text-2），看单号不用眯眼 */
+.orders-page .list-sub { color: var(--text-2); }
 
 /* 「我的」页 · 近 7 日收入横向条形 */
 .trend-list { display: flex; flex-direction: column; gap: 8px; }
