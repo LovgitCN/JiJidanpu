@@ -78,6 +78,9 @@ def render_orders(ctx: dict[str, Any]) -> None:
                    'chips': None, 'page': 1, 'per': 6},
         'hall': {'key': 'hall', 'snap': None, 'box': None, 'count': None,
                  'chips': None, 'page': 1, 'per': 6},
+        # 本地历史订单（order_emp.json）：结算状态 + 删除，不看图
+        'hist': {'key': 'hist', 'snap': None, 'box': None, 'count': None,
+                 'page': 1, 'per': 6},
     }
     # 底部收入表状态（数据快照 + 表格引用，用于分页状态保留与恢复）
     _income_state: dict[str, Any] = {'sig': None, 'table': None, 'pagination': None}
@@ -150,7 +153,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
         state = _list_state[key]
         state['page'] = page
         state['snap'] = None
-        _refresh_list(key)
+        if key == 'hist':
+            _refresh_hist()
+        else:
+            _refresh_list(key)
 
     def _refresh_list(key: str) -> None:
         """重建精简列表：标题完整展示（长内容换行），每页 per 条 + 底部分页"""
@@ -250,10 +256,108 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 _income_state['table'] = None
                 empty_state('暂无数据', 'table_rows')
 
+    def _delete_hist(emp: str, proj: str) -> None:
+        """删除一条本地历史订单（二次确认防误触；只删本地记录）"""
+        with ui.dialog() as dlg, ui.card().style('min-width:300px'):
+            with ui.row().classes('w-full items-center gap-2'):
+                ui.icon('delete_outline').style('color:var(--pill-danger);font-size:22px')
+                ui.label('删除这条历史订单？').style('font-size:15px;font-weight:600')
+            ui.label(proj or '-') \
+                .style('font-size:13px;opacity:.9;margin-top:2px')
+            ui.label('仅删除本地记录，不影响平台数据') \
+                .style('font-size:12px;opacity:.6;margin-top:2px')
+            with ui.row().classes('w-full justify-end q-mt-md'):
+                ui.button('取消', on_click=dlg.close).props('flat no-caps')
+                ui.button('确认删除', icon='delete', on_click=lambda: (
+                    dlg.close(), _do_delete_hist(emp))) \
+                    .props('unelevated no-caps color=negative')
+        dlg.open()
+
+    def _do_delete_hist(emp: str) -> None:
+        items = as_list(read_json(ORDER_EMP_FILE))
+        kept = [i for i in items if str(i.get('empId') or '') != emp]
+        if len(kept) == len(items):
+            _fast_notify('记录不存在或已删除', type='warning')
+            return
+        tmp = ORDER_EMP_FILE.with_suffix('.json.tmp')  # 防止 UI 读到半个文件
+        tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2),
+                       encoding='utf-8')
+        tmp.replace(ORDER_EMP_FILE)
+        _fast_notify('已删除', type='positive')
+        # 强制重建历史订单列表和收入表（快照清空绕过比对）
+        _list_state['hist']['snap'] = None
+        _income_state['sig'] = None
+        _refresh_hist()
+        _refresh_income()
+
+    def _refresh_hist() -> None:
+        """本地历史订单：项目 + 单号 + 价格 + 结算状态 + 删除按钮，分页展示"""
+        state = _list_state['hist']
+        if state['box'] is None:
+            return  # 骨架还没建好（异常时序保护）
+        items = _filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
+        attach_income_settle(items)
+        rows = [{
+            'emp': str(i.get('empId') or ''),
+            'proj': str(i.get('dlProject') or i.get('project') or ''),
+            'view': str(i.get('orderIdView') or '') or str(i.get('orderId') or ''),
+            'fee': money(i.get('recFee')),
+            'settle': str(i.get('settleSta') or '—'),
+        } for i in items]
+        snap = json.dumps(rows, ensure_ascii=False, default=str)
+        if snap == state['snap']:
+            return
+        state['snap'] = snap
+        per = state['per']
+        pages = max(1, (len(rows) + per - 1) // per)
+        state['page'] = min(max(1, state['page']), pages)
+        page_rows = rows[(state['page'] - 1) * per: state['page'] * per]
+        state['count'].text = f'共 {len(rows)} 条'
+        state['box'].clear()
+        with state['box']:
+            if not rows:
+                empty_state('暂无历史订单', 'history')
+                return
+            for r in page_rows:
+                with ui.element('div').classes('list-item'):
+                    with ui.element('div').classes('list-main'):
+                        ui.label(r['proj'] or '-').classes('list-title')
+                        with ui.row().classes('items-center gap-2') \
+                                .style('flex-wrap:nowrap'):
+                            ui.label(short(r['view'], 20)).classes('list-sub')
+                            pill = {'已清算': 'ok', '未清算': 'warn'}.get(
+                                r['settle'], 'info')
+                            ui.label(r['settle']) \
+                                .classes(f'status-pill {pill}') \
+                                .style('font-size:11.5px;flex:none')
+                            ui.label(r['fee']).classes('list-tag')
+                    ui.button('删除', icon='delete_outline',
+                              on_click=lambda _e, e=r['emp'], p=r['proj']:
+                              _delete_hist(e, p)) \
+                        .props('dense no-caps').classes('btn-ghost btn-grab btn-del')
+            if pages > 1:
+                with ui.row().classes('w-full items-center justify-center gap-1'):
+                    prev = ui.button(icon='chevron_left',
+                                     on_click=lambda _e, p=state['page'] - 1:
+                                     _goto_page('hist', p)) \
+                        .props('dense no-caps').classes('btn-ghost')
+                    ui.label(f'{state["page"]} / {pages}') \
+                        .style('font-size:12px;color:var(--text-2);'
+                               'min-width:52px;text-align:center')
+                    nxt = ui.button(icon='chevron_right',
+                                    on_click=lambda _e, p=state['page'] + 1:
+                                    _goto_page('hist', p)) \
+                        .props('dense no-caps').classes('btn-ghost')
+                    if state['page'] <= 1:
+                        prev.props('disable')
+                    if state['page'] >= pages:
+                        nxt.props('disable')
+
     def refresh_all() -> None:
         _refresh_list('orders')
         _refresh_list('hall')
         _refresh_income()
+        _refresh_hist()
 
     def on_search(event) -> None:
         keyword['text'] = event.value or ''
@@ -276,7 +380,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
             _fast_notify(f'订单收入已更新（{msg}）' if ok else f'更新失败：{msg}',
                          type='positive' if ok else 'negative')
             if ok:
+                _list_state['hist']['snap'] = None
+                _income_state['sig'] = None
                 _refresh_income()
+                _refresh_hist()
 
         ui.timer(0.4, _poll, once=True)
 
@@ -340,6 +447,13 @@ def render_orders(ctx: dict[str, Any]) -> None:
                           on_click=_export_income).classes('btn-ghost')
             _income_count = ui.label('').classes('card-hint').style('margin-bottom:8px')
             _income_box = ui.element('div').classes('w-full')
+        # 本地历史订单：项目/单号/价格 + 结算状态 + 删除（不看图，精简分页列表）
+        with ui.element('div').classes('card'):
+            with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
+                card_head('历史订单', 'history')
+                hist_count = ui.label('').classes('card-hint')
+            hist_box = ui.element('div').classes('w-full list')
+            _list_state['hist'].update({'box': hist_box, 'count': hist_count})
 
     # 图片框架声明为当前活跃面板（我的订单/大厅行点击都会渲染到这里）
     _oim.ACTIVE_IMG_PANEL = img_panel

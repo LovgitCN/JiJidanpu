@@ -401,6 +401,9 @@ body::after {
   justify-content: center;
 }
 .list-item .btn-grab.q-btn .q-icon { font-size: 16px; }
+/* 历史订单删除按钮：危险红，提示这是破坏性操作 */
+.list-item .btn-del.q-btn { color: var(--pill-danger); }
+.list-item .btn-del.q-btn:hover { background: rgba(239, 68, 68, 0.10); }
 
 /* 「我的」页 · 近 7 日收入横向条形 */
 .trend-list { display: flex; flex-direction: column; gap: 8px; }
