@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,9 +36,9 @@ _ZIP_MIRRORS = [
     f'https://mirror.ghproxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
     f'https://gh-proxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
 ]
-# Gitee 双源：settings.json 配 "gitee_repo": "用户名/仓库名"（需与本仓库镜像同步），
-# 检查与下载优先走 Gitee（国内直连快且稳），失败自动回退 GitHub/镜像
-TIMEOUT = (6, 15)
+# 连接 6 秒 / 读 5 秒快速失败——被墙连接「连得上但不回数据」，读超时过长
+# 会把整条回退链拖成几十秒（体感卡死）；API 响应正常远小于 1 秒
+TIMEOUT = (6, 5)
 
 
 def _gitee_repo() -> str:
@@ -137,11 +137,19 @@ def has_update() -> dict[str, Any] | None:
     RuntimeError（调用方区分「确认无更新」与「网络失败」，不再误报）。
     """
     local = current_commit()
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        rel_future = ex.submit(check_release)
-        remote_future = ex.submit(check_remote)
-        rel = rel_future.result()
-        remote = remote_future.result()
+    ex = ThreadPoolExecutor(max_workers=2)
+    rel_future = ex.submit(check_release)
+    remote_future = ex.submit(check_remote)
+    try:
+        rel = rel_future.result(timeout=25)
+    except (FutureTimeout, Exception):  # noqa: BLE001 - 超时/失败都当查不到
+        rel = None
+    try:
+        remote = remote_future.result(timeout=25)
+    except (FutureTimeout, Exception):  # noqa: BLE001
+        remote = None
+    finally:
+        ex.shutdown(wait=False)  # 不等挂死的线程，UI 层立即拿到结果
     if rel is None and remote is None:
         raise RuntimeError('无法连接 GitHub（国内网络波动），请稍后重试')
     if rel and rel['tag'] != (local.get('version') or ''):
