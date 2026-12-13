@@ -406,6 +406,8 @@ body::after {
 .btn-del.q-btn:hover { background: rgba(239, 68, 68, 0.10); }
 /* 订单管理页单号文字加深（--muted → --text-2），看单号不用眯眼 */
 .orders-page .list-sub { color: var(--text-2); }
+/* 历史订单的订单号：主题强调蓝 + 加粗，一眼锁定 */
+.hist-mono { color: var(--menu-active) !important; font-weight: 700; letter-spacing: .3px; }
 
 /* 「我的」页 · 近 7 日收入横向条形 */
 .trend-list { display: flex; flex-direction: column; gap: 8px; }

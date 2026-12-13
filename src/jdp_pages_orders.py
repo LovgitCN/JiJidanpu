@@ -438,7 +438,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                         ui.label(r['proj'] or '-').classes('list-title')
                         with ui.row().classes('items-center gap-2') \
                                 .style('flex-wrap:nowrap'):
-                            ui.label(short(r['view'], 20)).classes('list-sub')
+                            ui.label(short(r['view'], 20)).classes('list-sub hist-mono')
                             ui.label(r['settle']) \
                                 .classes(f'status-pill {pill}') \
                                 .style('font-size:11.5px;flex:none')
