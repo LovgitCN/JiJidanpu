@@ -386,6 +386,7 @@ ACCENTS = [
 DEFAULT_SETTINGS: dict[str, Any] = {
     'window_style': 'frameless',   # frameless | native
     'theme': 'dark',               # dark | light
+    'gitee_repo': '',              # Gitee 镜像仓库（如 lcyy456/jijidanpu），更新优先走 Gitee
     'bg_image': '',
     'bg_dim': 0.38,
     'bg_blur': 0,
