@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import shutil
 import threading
 import time
@@ -299,6 +300,14 @@ def render_orders(ctx: dict[str, Any]) -> None:
         _refresh_hist()
         _refresh_income()
 
+    def _open_hist_dir(vid: str) -> None:
+        """在资源管理器中打开该订单的本地图片目录"""
+        d = IMG_DIR / vid
+        if d.exists():
+            os.startfile(str(d))  # noqa: S606 - Windows 打开文件夹
+        else:
+            _fast_notify('目录不存在（可能已删除）', type='warning')
+
     def _refresh_hist() -> None:
         """本地历史订单：以本地图片目录为准（目录名=显示单号，接过的单才有目录），
         再与本地记录校验结算状态（收入记录 settingSta），分页展示。"""
@@ -362,18 +371,21 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 empty_state('本地还没有订单图片目录', 'history')
                 return
             for r in page_rows:
-                with ui.element('div').classes('list-item'):
+                pill = {'已清算': 'ok', '未清算': 'warn'}.get(r['settle'], 'info')
+                # 整行按结算状态染色：已清算绿 / 未清算黄 / 无记录蓝，一眼分辨
+                with ui.element('div').classes(f'list-item hist-{pill}'):
                     with ui.element('div').classes('list-main'):
                         ui.label(r['proj'] or '-').classes('list-title')
                         with ui.row().classes('items-center gap-2') \
                                 .style('flex-wrap:nowrap'):
                             ui.label(short(r['view'], 20)).classes('list-sub')
-                            pill = {'已清算': 'ok', '未清算': 'warn'}.get(
-                                r['settle'], 'info')
                             ui.label(r['settle']) \
                                 .classes(f'status-pill {pill}') \
                                 .style('font-size:11.5px;flex:none')
                             ui.label(r['fee']).classes('list-tag')
+                    ui.button('打开', icon='folder_open',
+                              on_click=lambda _e, v=r['vid']: _open_hist_dir(v)) \
+                        .props('dense no-caps').classes('btn-ghost btn-grab')
                     ui.button('删除', icon='delete_outline',
                               on_click=lambda _e, v=r['vid'], p=r['proj']:
                               _delete_hist(v, p)) \
