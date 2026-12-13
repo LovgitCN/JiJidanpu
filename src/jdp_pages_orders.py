@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -17,8 +18,10 @@ from jdp_common import (
     CLIPBOARD_JS,
     EXPORT_DIR,
     IOG_FILE,
+    IMG_DIR,
     ORDER_EMP_FILE,
     ORDER_FILE,
+    ORDER_VIEW_MAP,
     ROW_CLICK_JS,
     as_list,
     money,
@@ -256,34 +259,40 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 _income_state['table'] = None
                 empty_state('暂无数据', 'table_rows')
 
-    def _delete_hist(emp: str, proj: str) -> None:
-        """删除一条本地历史订单（二次确认防误触；只删本地记录）"""
-        with ui.dialog() as dlg, ui.card().style('min-width:300px'):
+    def _delete_hist(vid: str, proj: str) -> None:
+        """删除一条本地历史订单（二次确认；删本地图片目录 + 本地收入记录）"""
+        with ui.dialog() as dlg, ui.card().style('min-width:320px'):
             with ui.row().classes('w-full items-center gap-2'):
                 ui.icon('delete_outline').style('color:var(--pill-danger);font-size:22px')
                 ui.label('删除这条历史订单？').style('font-size:15px;font-weight:600')
             ui.label(proj or '-') \
                 .style('font-size:13px;opacity:.9;margin-top:2px')
-            ui.label('仅删除本地记录，不影响平台数据') \
+            ui.label('将删除本地订单图片目录和收入记录，不影响平台数据') \
                 .style('font-size:12px;opacity:.6;margin-top:2px')
             with ui.row().classes('w-full justify-end q-mt-md'):
                 ui.button('取消', on_click=dlg.close).props('flat no-caps')
                 ui.button('确认删除', icon='delete', on_click=lambda: (
-                    dlg.close(), _do_delete_hist(emp))) \
+                    dlg.close(), _do_delete_hist(vid))) \
                     .props('unelevated no-caps color=negative')
         dlg.open()
 
-    def _do_delete_hist(emp: str) -> None:
+    def _do_delete_hist(vid: str) -> None:
+        # 映射回真实单号：删收入记录要用真实单号匹配
+        real = ORDER_VIEW_MAP.get(vid, vid)
+        # 1) 删本地图片目录（历史订单以本地目录为准）
+        d = IMG_DIR / vid
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+        # 2) 删本地收入记录
         items = as_list(read_json(ORDER_EMP_FILE))
-        kept = [i for i in items if str(i.get('empId') or '') != emp]
-        if len(kept) == len(items):
-            _fast_notify('记录不存在或已删除', type='warning')
-            return
-        tmp = ORDER_EMP_FILE.with_suffix('.json.tmp')  # 防止 UI 读到半个文件
-        tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2),
-                       encoding='utf-8')
-        tmp.replace(ORDER_EMP_FILE)
-        _fast_notify('已删除', type='positive')
+        kept = [i for i in items
+                if str(i.get('orderId') or '') != real and str(i.get('orderIdView') or '') != vid]
+        if len(kept) != len(items):
+            tmp = ORDER_EMP_FILE.with_suffix('.json.tmp')  # 防止 UI 读到半个文件
+            tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2),
+                           encoding='utf-8')
+            tmp.replace(ORDER_EMP_FILE)
+        _fast_notify('已删除本地订单', type='positive')
         # 强制重建历史订单列表和收入表（快照清空绕过比对）
         _list_state['hist']['snap'] = None
         _income_state['sig'] = None
@@ -291,19 +300,53 @@ def render_orders(ctx: dict[str, Any]) -> None:
         _refresh_income()
 
     def _refresh_hist() -> None:
-        """本地历史订单：项目 + 单号 + 价格 + 结算状态 + 删除按钮，分页展示"""
+        """本地历史订单：以本地图片目录为准（目录名=显示单号，接过的单才有目录），
+        再与本地记录校验结算状态（收入记录 settingSta），分页展示。"""
         state = _list_state['hist']
         if state['box'] is None:
             return  # 骨架还没建好（异常时序保护）
-        items = _filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
-        attach_income_settle(items)
-        rows = [{
-            'emp': str(i.get('empId') or ''),
-            'proj': str(i.get('dlProject') or i.get('project') or ''),
-            'view': str(i.get('orderIdView') or '') or str(i.get('orderId') or ''),
-            'fee': money(i.get('recFee')),
-            'settle': str(i.get('settleSta') or '—'),
-        } for i in items]
+        # 1) 本地图片目录 = 接单历史（按目录修改时间倒序，最近接的在前）
+        try:
+            dirs = sorted((d for d in IMG_DIR.iterdir() if d.is_dir()),
+                          key=lambda d: d.stat().st_mtime, reverse=True) \
+                if IMG_DIR.exists() else []
+        except OSError:
+            dirs = []
+        # 2) 校验数据：收入记录（结算状态/项目/价格）+ 我的订单（项目/价格兜底）
+        emp_map: dict[str, dict] = {}
+        for i in as_list(read_json(ORDER_EMP_FILE)):
+            oid = str(i.get('orderId') or '')
+            if oid:
+                emp_map.setdefault(oid, i)
+        order_map = {str(o.get('orderId') or ''): o
+                     for o in as_list(read_json(ORDER_FILE))}
+        # 显示单号 → 真实单号：直接从本地记录构建（运行时 ORDER_VIEW_MAP 可能
+        # 还没填充齐，进程刚启动时尤其如此），内存映射只作补充
+        view2real: dict[str, str] = {}
+        for o in list(order_map.values()) + list(emp_map.values()):
+            v, oid = str(o.get('orderIdView') or ''), str(o.get('orderId') or '')
+            if v and oid:
+                view2real.setdefault(v, oid)
+        for v, oid in ORDER_VIEW_MAP.items():
+            view2real.setdefault(v, oid)
+        rows = []
+        for d in dirs:
+            vid = d.name
+            oid = view2real.get(vid, vid)
+            emp = emp_map.get(oid) or {}
+            order = order_map.get(oid) or {}
+            sta = str(emp.get('settingSta') or '').strip().upper()
+            settle = '已清算' if sta == 'Y' else '未清算' if sta == 'N' else '无记录'
+            proj = (str(emp.get('dlProject') or '') or str(emp.get('project') or '')
+                    or str(order.get('project') or ''))
+            fee_raw = emp.get('recFee') or order.get('recFee')
+            rows.append({
+                'vid': vid,
+                'proj': proj or '-',
+                'view': vid,
+                'fee': money(fee_raw) if fee_raw else '-',
+                'settle': settle,
+            })
         snap = json.dumps(rows, ensure_ascii=False, default=str)
         if snap == state['snap']:
             return
@@ -316,7 +359,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
         state['box'].clear()
         with state['box']:
             if not rows:
-                empty_state('暂无历史订单', 'history')
+                empty_state('本地还没有订单图片目录', 'history')
                 return
             for r in page_rows:
                 with ui.element('div').classes('list-item'):
@@ -332,8 +375,8 @@ def render_orders(ctx: dict[str, Any]) -> None:
                                 .style('font-size:11.5px;flex:none')
                             ui.label(r['fee']).classes('list-tag')
                     ui.button('删除', icon='delete_outline',
-                              on_click=lambda _e, e=r['emp'], p=r['proj']:
-                              _delete_hist(e, p)) \
+                              on_click=lambda _e, v=r['vid'], p=r['proj']:
+                              _delete_hist(v, p)) \
                         .props('dense no-caps').classes('btn-ghost btn-grab btn-del')
             if pages > 1:
                 with ui.row().classes('w-full items-center justify-center gap-1'):
