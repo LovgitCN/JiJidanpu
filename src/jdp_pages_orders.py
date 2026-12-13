@@ -300,6 +300,66 @@ def render_orders(ctx: dict[str, Any]) -> None:
         _refresh_hist()
         _refresh_income()
 
+    def _batch_delete_settled() -> None:
+        """批量删除全部已清算的历史订单（本地图片目录 + 收入记录），二次确认"""
+        emp_items = as_list(read_json(ORDER_EMP_FILE))
+        settled_ids = {str(i.get('orderId') or '') for i in emp_items
+                       if str(i.get('settingSta') or '').strip().upper() == 'Y'}
+        settled_ids.discard('')
+        if not settled_ids:
+            _fast_notify('没有已清算的历史订单', type='info')
+            return
+        # 本地图片目录里属于已清算订单的（目录名=显示单号，映射回真实单号判断）
+        view2real: dict[str, str] = {}
+        for o in as_list(read_json(ORDER_FILE)) + emp_items:
+            v, oid = str(o.get('orderIdView') or ''), str(o.get('orderId') or '')
+            if v and oid:
+                view2real.setdefault(v, oid)
+        for v, oid in ORDER_VIEW_MAP.items():
+            view2real.setdefault(v, oid)
+        target_dirs: list[str] = []
+        if IMG_DIR.exists():
+            for d in IMG_DIR.iterdir():
+                if d.is_dir() and view2real.get(d.name, d.name) in settled_ids:
+                    target_dirs.append(d.name)
+        n = len(target_dirs)
+        with ui.dialog() as dlg, ui.card().style('min-width:320px'):
+            with ui.row().classes('w-full items-center gap-2'):
+                ui.icon('delete_sweep') \
+                    .style('color:var(--pill-danger);font-size:22px')
+                ui.label('批量清理已清算订单？') \
+                    .style('font-size:15px;font-weight:600')
+            ui.label(f'共 {len(settled_ids)} 条已清算记录'
+                     + (f'、{n} 个本地图片目录' if n else '（无本地图片目录）')) \
+                .style('font-size:13px;opacity:.9;margin-top:2px')
+            ui.label('将删除对应的本地图片目录和收入记录，不影响平台数据') \
+                .style('font-size:12px;opacity:.6;margin-top:2px')
+            with ui.row().classes('w-full justify-end q-mt-md'):
+                ui.button('取消', on_click=dlg.close).props('flat no-caps')
+                ui.button('确认清理', icon='delete_sweep',
+                          on_click=lambda: (dlg.close(),
+                                            _do_batch_delete(target_dirs,
+                                                             settled_ids))) \
+                    .props('unelevated no-caps color=negative')
+        dlg.open()
+
+    def _do_batch_delete(dirs: list[str], ids: set[str]) -> None:
+        for name in dirs:
+            shutil.rmtree(IMG_DIR / name, ignore_errors=True)
+        items = as_list(read_json(ORDER_EMP_FILE))
+        kept = [i for i in items if str(i.get('orderId') or '') not in ids]
+        if len(kept) != len(items):
+            tmp = ORDER_EMP_FILE.with_suffix('.json.tmp')  # 防止 UI 读到半个文件
+            tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2),
+                           encoding='utf-8')
+            tmp.replace(ORDER_EMP_FILE)
+        _fast_notify(f'已清理 {len(dirs)} 个本地目录、'
+                     f'{len(items) - len(kept)} 条收入记录', type='positive')
+        _list_state['hist']['snap'] = None
+        _income_state['sig'] = None
+        _refresh_hist()
+        _refresh_income()
+
     def _open_hist_dir(vid: str) -> None:
         """在资源管理器中打开该订单的本地图片目录"""
         d = IMG_DIR / vid
@@ -507,6 +567,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
             with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
                 card_head('历史订单', 'history')
                 hist_count = ui.label('').classes('card-hint')
+                ui.element('div').classes('spacer')
+                ui.button('清理已清算', icon='delete_sweep',
+                          on_click=_batch_delete_settled) \
+                    .props('dense no-caps').classes('btn-ghost btn-del')
             hist_box = ui.element('div').classes('w-full list')
             _list_state['hist'].update({'box': hist_box, 'count': hist_count})
 

@@ -401,9 +401,9 @@ body::after {
   justify-content: center;
 }
 .list-item .btn-grab.q-btn .q-icon { font-size: 16px; }
-/* 历史订单删除按钮：危险红，提示这是破坏性操作 */
-.list-item .btn-del.q-btn { color: var(--pill-danger); }
-.list-item .btn-del.q-btn:hover { background: rgba(239, 68, 68, 0.10); }
+/* 删除类按钮：危险红，提示这是破坏性操作 */
+.btn-del.q-btn { color: var(--pill-danger); }
+.btn-del.q-btn:hover { background: rgba(239, 68, 68, 0.10); }
 /* 订单管理页单号文字加深（--muted → --text-2），看单号不用眯眼 */
 .orders-page .list-sub { color: var(--text-2); }
 
