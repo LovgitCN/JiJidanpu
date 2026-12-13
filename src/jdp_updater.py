@@ -23,6 +23,8 @@ from typing import Any, Callable
 
 import requests
 
+from jdp_common import SETTINGS
+
 REPO = 'LovgitCN/JiJidanpu'
 COMMITS_API = f'https://api.github.com/repos/{REPO}/commits/main'
 RELEASES_API = f'https://api.github.com/repos/{REPO}/releases/latest'
@@ -34,8 +36,13 @@ _ZIP_MIRRORS = [
     f'https://mirror.ghproxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
     f'https://gh-proxy.com/https://github.com/{REPO}/archive/refs/heads/main.zip',
 ]
-# 连接 6 秒 / 读 15 秒快速失败，不再干等 30 秒才知道连不上
+# Gitee 双源：settings.json 配 "gitee_repo": "用户名/仓库名"（需与本仓库镜像同步），
+# 检查与下载优先走 Gitee（国内直连快且稳），失败自动回退 GitHub/镜像
 TIMEOUT = (6, 15)
+
+
+def _gitee_repo() -> str:
+    return str(SETTINGS.get('gitee_repo') or '').strip().strip('/')
 
 
 def _app_dir() -> Path:
@@ -59,8 +66,25 @@ def current_commit() -> dict[str, str]:
 def check_remote() -> dict[str, Any] | None:
     """查询远端最新 commit：{'sha','msg','date'}；网络失败返回 None。
 
-    顺带校验仓库可匿名访问（改公开后才启用更新）。
+    优先 Gitee（国内直连快，公开仓库匿名可读 branches API），
+    未配置或失败再回退 GitHub。
     """
+    repo = _gitee_repo()
+    if repo:
+        try:
+            resp = requests.get(
+                f'https://gitee.com/api/v5/repos/{repo}/branches/main',
+                timeout=TIMEOUT)
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                top = payload.get('commit') or {}
+                info = top.get('commit') or {}
+                sha = str(top.get('sha') or payload.get('sha') or '')
+                msg = str((info.get('message') or '')).splitlines()[0][:100]
+                if sha:
+                    return {'sha': sha, 'msg': msg, 'date': ''}
+        except (requests.RequestException, ValueError, IndexError):
+            pass  # Gitee 失败回退 GitHub
     try:
         resp = requests.get(COMMITS_API, timeout=TIMEOUT,
                             headers={'Accept': 'application/vnd.github+json'})
@@ -177,11 +201,14 @@ def apply_update(log: Callable[[str], None],
     log('下载更新包…')
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = Path(tmp) / 'update.zip'
-        # 镜像回退：直连 codeload 失败就换 gh-proxy 类镜像逐个试，
-        # 国内网络直连 GitHub 经常超时，有个回退源成功率高一截
+        # 下载源回退：Gitee（若配置，国内最快）→ 直连 codeload → gh-proxy 镜像
         last_err = ''
         done = False
-        for url in _ZIP_MIRRORS:
+        sources = list(_ZIP_MIRRORS)
+        repo = _gitee_repo()
+        if repo:
+            sources.insert(0, f'https://gitee.com/{repo}/repository/archive/main.zip')
+        for url in sources:
             try:
                 with requests.get(url, stream=True, timeout=(6, 60)) as resp:
                     if resp.status_code != 200:
