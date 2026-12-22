@@ -181,20 +181,31 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 elif nums and nums[-1] != 0:
                     nums.append(0)
 
-        with ui.row().classes('w-full items-center justify-center gap-1'):
-            prev = ui.button(icon='chevron_left',
-                             on_click=lambda _e, p=cur - 1: _goto_page(key, p)) \
-                .props('dense no-caps').classes('btn-ghost btn-page')
+        def _pbtn(content=None, page=None, active=False,
+                  disabled=False, icon=None) -> None:
+            """单个分页按钮：用 div 自行渲染，避免 Quasar 按钮样式的颜色干扰"""
+            cls = 'pager-btn'
+            if active:
+                cls += ' pager-active'
+            if disabled:
+                cls += ' pager-disabled'
+            node = ui.element('div').classes(cls).props('role=button')
+            with node:
+                if icon:
+                    ui.icon(icon)
+                else:
+                    ui.label(str(content))
+            if page is not None and not disabled:
+                node.on('click', lambda _e, p=page: _goto_page(key, p))
+
+        with ui.element('div').classes('pager w-full'):
+            _pbtn(page=cur - 1, disabled=cur <= 1, icon='chevron_left')
             for n in nums:
                 if n == 0:
-                    ui.label('…').style('font-size:12px;color:var(--text-2);padding:0 2px')
+                    ui.label('…').classes('pager-gap')
                 else:
-                    cls = 'btn-page' + (' btn-page-active' if n == cur else ' btn-ghost')
-                    ui.button(str(n), on_click=lambda _e, p=n: _goto_page(key, p)) \
-                        .props('dense no-caps').classes(cls)
-            nxt = ui.button(icon='chevron_right',
-                            on_click=lambda _e, p=cur + 1: _goto_page(key, p)) \
-                .props('dense no-caps').classes('btn-ghost btn-page')
+                    _pbtn(n, page=n, active=(n == cur))
+            _pbtn(page=cur + 1, disabled=cur >= pages, icon='chevron_right')
             if cur <= 1:
                 prev.props('disable')
             if cur >= pages:

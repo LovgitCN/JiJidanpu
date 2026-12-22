@@ -229,11 +229,29 @@ body::after {
 .btn-ghost.q-btn:hover { background: var(--soft-strong); color: var(--text-strong); }
 .btn-ghost.q-btn .q-icon { font-size: 17px; }
 
-.btn-page.q-btn { min-width: 30px; padding: 6px 8px; }
-.btn-ghost.btn-page-active.q-btn {
-  font-weight: 600; color: #fff; border-color: transparent;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+/* 分页器：紧凑页码按钮（无边框，悬停浅底，当前页渐变高亮） */
+.pager {
+  display: flex; align-items: center; justify-content: center;
+  gap: 2px; padding-top: 8px; width: 100%;
 }
+.pager-btn {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 27px; height: 27px; padding: 0 6px;
+  border-radius: 8px; cursor: pointer; user-select: none;
+  font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.pager-btn:hover { background: var(--soft-strong); color: var(--text-strong); }
+.pager-btn .q-icon { font-size: 16px; }
+.pager-btn.pager-active {
+  color: #fff; font-weight: 600;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 6px 14px -9px color-mix(in srgb, var(--accent) 90%, transparent);
+}
+.pager-btn.pager-active:hover { color: #fff; filter: brightness(1.08); }
+.pager-btn.pager-disabled { opacity: 0.28; cursor: default; pointer-events: none; }
+.pager-gap { color: var(--muted); font-size: 12px; padding: 0 2px; user-select: none; }
 
 .win-controls { display: flex; align-items: center; gap: 2px; margin-left: 6px; }
 .win-btn.q-btn { min-height: 30px; min-width: 40px; padding: 0; border-radius: 8px; color: var(--muted); }
