@@ -74,6 +74,7 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
 
 def render_orders(ctx: dict[str, Any]) -> None:
     keyword = {'text': ''}
+    hall_kw = {'text': ''}  # 抢单大厅独立搜索（只过滤大厅，不影响订单/收入表）
 
     # 左侧两个精简列表的状态（快照 + 容器引用，随骨架构建填充）
     # page/per：列表分页状态（翻页保留页码，自动刷新时 clamp 到有效范围）
@@ -141,9 +142,10 @@ def render_orders(ctx: dict[str, Any]) -> None:
         dialog.open()
 
     # ---------- 数据加载 ----------
-    def _filtered(path, fields: tuple[str, ...]) -> list[dict]:
+    def _filtered(path, fields: tuple[str, ...], kw: str | None = None) -> list[dict]:
         items = as_list(read_json(path))
-        text = keyword['text'].strip().lower()
+        # 默认用全局搜索框（过滤订单/收入表）；大厅传 hall_kw 走独立搜索
+        text = (kw if kw is not None else keyword['text']).strip().lower()
         if text:
             items = [item for item in items
                      if any(text in str(value).lower() for value in item.values())]
@@ -162,6 +164,38 @@ def render_orders(ctx: dict[str, Any]) -> None:
         else:
             _refresh_list(key)
 
+    def _render_pager(key: str, pages: int) -> None:
+        """列表底部分页：左右翻页 + 页码输入框（回车跳转，越界自动恢复）"""
+        state = _list_state[key]
+        with ui.row().classes('w-full items-center justify-center gap-1'):
+            prev = ui.button(icon='chevron_left',
+                             on_click=lambda _e, p=state['page'] - 1: _goto_page(key, p)) \
+                .props('dense no-caps').classes('btn-ghost')
+            page_input = ui.input(value=str(state['page'])) \
+                .props('dense outlined').style('width:48px;text-align:center')
+            ui.label(f'/ {pages}') \
+                .style('font-size:12px;color:var(--text-2);min-width:30px;text-align:center')
+            nxt = ui.button(icon='chevron_right',
+                            on_click=lambda _e, p=state['page'] + 1: _goto_page(key, p)) \
+                .props('dense no-caps').classes('btn-ghost')
+
+            def _jump(_e, inp=page_input) -> None:
+                try:
+                    p = int(str(inp.value).strip())
+                except (TypeError, ValueError):
+                    inp.value = str(state['page'])
+                    return
+                if 1 <= p <= pages:
+                    _goto_page(key, p)
+                else:
+                    inp.value = str(state['page'])  # 越界恢复当前页
+
+            page_input.on('keydown.enter', _jump)
+            if state['page'] <= 1:
+                prev.props('disable')
+            if state['page'] >= pages:
+                nxt.props('disable')
+
     def _refresh_list(key: str) -> None:
         """重建精简列表：标题完整展示（长内容换行），每页 per 条 + 底部分页"""
         state = _list_state[key]
@@ -174,7 +208,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                 'fee': money(o.get('recFee')),
             } for o in items]
         else:
-            items = _filtered(IOG_FILE, ())
+            items = _filtered(IOG_FILE, (), kw=hall_kw['text'])
             rows = [{
                 'oid': str(i.get('orderId') or ''),
                 'view': str(i.get('orderIdView') or '') or str(i.get('jionOrder') or '') or str(i.get('orderId') or ''),
@@ -222,17 +256,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                                   on_click=lambda _e, oid=r['oid']: _confirm_grab(oid)) \
                             .props('dense no-caps').classes('btn-ghost btn-grab')
             if pages > 1:
-                with ui.row().classes('w-full items-center justify-center gap-1'):
-                    prev = ui.button(icon='chevron_left', on_click=lambda _e, p=state['page'] - 1: _goto_page(key, p)) \
-                        .props('dense no-caps').classes('btn-ghost')
-                    ui.label(f'{state["page"]} / {pages}') \
-                        .style('font-size:12px;color:var(--text-2);min-width:52px;text-align:center')
-                    nxt = ui.button(icon='chevron_right', on_click=lambda _e, p=state['page'] + 1: _goto_page(key, p)) \
-                        .props('dense no-caps').classes('btn-ghost')
-                    if state['page'] <= 1:
-                        prev.props('disable')
-                    if state['page'] >= pages:
-                        nxt.props('disable')
+                _render_pager(key, pages)
 
     def _refresh_income() -> None:
         """重建底部收入全字段表格（数据快照比对 + 分页状态保留）"""
@@ -453,22 +477,7 @@ def render_orders(ctx: dict[str, Any]) -> None:
                               _delete_hist(v, p)) \
                         .props('dense no-caps').classes('btn-ghost btn-grab btn-del')
             if pages > 1:
-                with ui.row().classes('w-full items-center justify-center gap-1'):
-                    prev = ui.button(icon='chevron_left',
-                                     on_click=lambda _e, p=state['page'] - 1:
-                                     _goto_page('hist', p)) \
-                        .props('dense no-caps').classes('btn-ghost')
-                    ui.label(f'{state["page"]} / {pages}') \
-                        .style('font-size:12px;color:var(--text-2);'
-                               'min-width:52px;text-align:center')
-                    nxt = ui.button(icon='chevron_right',
-                                    on_click=lambda _e, p=state['page'] + 1:
-                                    _goto_page('hist', p)) \
-                        .props('dense no-caps').classes('btn-ghost')
-                    if state['page'] <= 1:
-                        prev.props('disable')
-                    if state['page'] >= pages:
-                        nxt.props('disable')
+                _render_pager('hist', pages)
 
     def refresh_all() -> None:
         _refresh_list('orders')
@@ -544,6 +553,9 @@ def render_orders(ctx: dict[str, Any]) -> None:
             with ui.element('div').classes('card'):
                 with ui.element('div').classes('toolbar').style('margin-bottom:10px'):
                     card_head('抢单大厅', 'local_fire_department')
+                    ui.element('div').classes('spacer')
+                    hall_search = ui.input(placeholder='搜索单号 / 项目') \
+                        .props('dense outlined clearable').classes('w-44')
                     count = ui.label('').classes('card-hint')
                 box = ui.element('div').classes('w-full list')
                 _list_state['hall'].update({'box': box, 'count': count})
@@ -580,6 +592,14 @@ def render_orders(ctx: dict[str, Any]) -> None:
     _oim.ACTIVE_IMG_PANEL = img_panel
 
     search.on_value_change(on_search)
+
+    def on_hall_search(event) -> None:
+        hall_kw['text'] = event.value or ''
+        _list_state['hall']['page'] = 1  # 搜索后回到第 1 页
+        _list_state['hall']['snap'] = None
+        _refresh_list('hall')
+
+    hall_search.on_value_change(on_hall_search)
 
     refresh_all()
     show_order_images('')  # 图片框架初始提示
