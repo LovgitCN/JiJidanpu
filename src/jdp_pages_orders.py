@@ -165,35 +165,39 @@ def render_orders(ctx: dict[str, Any]) -> None:
             _refresh_list(key)
 
     def _render_pager(key: str, pages: int) -> None:
-        """列表底部分页：左右翻页 + 页码输入框（回车跳转，越界自动恢复）"""
+        """列表底部分页：上一页 / 页码按钮（页数多时折叠成省略号）/ 下一页"""
         state = _list_state[key]
+        cur = state['page']
+
+        # 页码序列：页数少时全展示；多时保留首页/末页与当前页前后各 1 页，
+        # 其余折叠为省略号(0)
+        if pages <= 7:
+            nums: list[int] = list(range(1, pages + 1))
+        else:
+            nums = []
+            for p in range(1, pages + 1):
+                if p in (1, pages) or abs(p - cur) <= 1:
+                    nums.append(p)
+                elif nums and nums[-1] != 0:
+                    nums.append(0)
+
         with ui.row().classes('w-full items-center justify-center gap-1'):
             prev = ui.button(icon='chevron_left',
-                             on_click=lambda _e, p=state['page'] - 1: _goto_page(key, p)) \
-                .props('dense no-caps').classes('btn-ghost')
-            page_input = ui.input(value=str(state['page'])) \
-                .props('dense outlined').style('width:48px;text-align:center')
-            ui.label(f'/ {pages}') \
-                .style('font-size:12px;color:var(--text-2);min-width:30px;text-align:center')
-            nxt = ui.button(icon='chevron_right',
-                            on_click=lambda _e, p=state['page'] + 1: _goto_page(key, p)) \
-                .props('dense no-caps').classes('btn-ghost')
-
-            def _jump(_e, inp=page_input) -> None:
-                try:
-                    p = int(str(inp.value).strip())
-                except (TypeError, ValueError):
-                    inp.value = str(state['page'])
-                    return
-                if 1 <= p <= pages:
-                    _goto_page(key, p)
+                             on_click=lambda _e, p=cur - 1: _goto_page(key, p)) \
+                .props('dense no-caps').classes('btn-ghost btn-page')
+            for n in nums:
+                if n == 0:
+                    ui.label('…').style('font-size:12px;color:var(--text-2);padding:0 2px')
                 else:
-                    inp.value = str(state['page'])  # 越界恢复当前页
-
-            page_input.on('keydown.enter', _jump)
-            if state['page'] <= 1:
+                    cls = 'btn-page' + (' btn-page-active' if n == cur else ' btn-ghost')
+                    ui.button(str(n), on_click=lambda _e, p=n: _goto_page(key, p)) \
+                        .props('dense no-caps').classes(cls)
+            nxt = ui.button(icon='chevron_right',
+                            on_click=lambda _e, p=cur + 1: _goto_page(key, p)) \
+                .props('dense no-caps').classes('btn-ghost btn-page')
+            if cur <= 1:
                 prev.props('disable')
-            if state['page'] >= pages:
+            if cur >= pages:
                 nxt.props('disable')
 
     def _refresh_list(key: str) -> None:

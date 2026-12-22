@@ -229,6 +229,12 @@ body::after {
 .btn-ghost.q-btn:hover { background: var(--soft-strong); color: var(--text-strong); }
 .btn-ghost.q-btn .q-icon { font-size: 17px; }
 
+.btn-page.q-btn { min-width: 30px; padding: 6px 8px; }
+.btn-ghost.btn-page-active.q-btn {
+  font-weight: 600; color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
 .win-controls { display: flex; align-items: center; gap: 2px; margin-left: 6px; }
 .win-btn.q-btn { min-height: 30px; min-width: 40px; padding: 0; border-radius: 8px; color: var(--muted); }
 .win-btn.q-btn .q-icon { font-size: 17px; }
