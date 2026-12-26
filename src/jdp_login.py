@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import threading
 
 from nicegui import ui
@@ -11,10 +12,33 @@ import auth
 import Jidanpu_new
 
 from jdp_appearance import appearance_head
-from jdp_common import NATIVE, SETTINGS
+from jdp_common import NATIVE, SETTINGS, save_settings
 from jdp_notify import _fast_notify
 from jdp_pollers import MY_ORDER_POLLER
 from jdp_tray import window_control
+
+
+def _decode_saved_pwd(raw: str) -> str:
+    """解码保存的密码（base64 混淆，仅避免明文直读，不是安全加密）"""
+    if not raw:
+        return ''
+    try:
+        return base64.b64decode(raw.encode('utf-8')).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return ''
+
+
+def _persist_credentials(user: str, pwd: str, enabled: bool) -> None:
+    """记住账号密码：勾选时写入设置，取消勾选时清空"""
+    if enabled:
+        SETTINGS['login_username'] = user
+        SETTINGS['login_password'] = base64.b64encode(pwd.encode('utf-8')).decode('ascii')
+    else:
+        SETTINGS['login_username'] = ''
+        SETTINGS['login_password'] = ''
+    save_settings()
+
+
 @ui.page('/login')
 def page_login() -> None:
     """登录页面"""
@@ -50,11 +74,13 @@ def render_login() -> None:
             with ui.element('div').classes('login-card'):
                 # 登录表单
                 # 只留浮动标签（自带 CSS 动画），不再叠加 placeholder 文字
-                username = ui.input('用户名').classes('login-input')
-                password = ui.input('密码', password=True,
+                saved_user = str(SETTINGS.get('login_username') or '')
+                saved_pwd = _decode_saved_pwd(str(SETTINGS.get('login_password') or ''))
+                username = ui.input('用户名', value=saved_user).classes('login-input')
+                password = ui.input('密码', value=saved_pwd, password=True,
                                     password_toggle_button=True).classes('login-input')
 
-                remember = ui.checkbox('记住登录状态', value=True).classes('remember-check')
+                remember = ui.checkbox('记住账号密码', value=bool(saved_user)).classes('remember-check')
 
                 login_status = ui.label('').classes('login-status')
                 login_button = ui.button('登录', icon='login').classes('login-button')
@@ -80,6 +106,9 @@ def render_login() -> None:
 
                 if success:
                     login_status.text = '登录成功！正在跳转...'
+                    _persist_credentials(username.value or '',
+                                         password.value or '',
+                                         bool(remember.value))
 
                     # 登录成功立即在后台拉全量数据（订单/收入/大厅），
                     # 跳转首页后无需手动刷新，数据落盘后由首页定时器自动显示

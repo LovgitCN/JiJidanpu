@@ -408,6 +408,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'wuwa_token': '',
     'wuwa_devcode': '',            # 库街区请求设备标识（首次使用自动生成）
     'wuwa_accounts': [],           # 多账号：[{name, token}]，wuwa_token 为当前选中账号
+    # 登录页「记住账号密码」：下次打开自动填充（密码 base64 混淆存储，仅防明文直读）
+    'login_username': '',
+    'login_password': '',
 }
 
 # 大厅提醒-游戏下拉选项（与网站 gameName 做包含匹配）
