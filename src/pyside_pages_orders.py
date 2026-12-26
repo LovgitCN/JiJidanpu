@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -54,6 +54,7 @@ from pyside_ui import (
     ghost,
     head,
     open_path,
+    page_head,
     pill,
     toast,
 )
@@ -95,18 +96,17 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
 class OrdersPage(QWidget):
     """订单管理页：我的订单 / 抢单大厅 / 图片 / 历史订单 / 订单收入"""
 
-    grab_done = Signal(bool, str)  # 抢单结果（后台线程 → UI 线程）
-
     def __init__(self) -> None:
         super().__init__()
         self.keyword = ''
         self.hall_kw = ''
         self._income_sig: str | None = None
-        self.grab_done.connect(self._on_grab_done)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(12)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(14)
+
+        page_head(outer, '订单管理', '我的订单 / 抢单大厅 / 本地历史 / 订单收入')
 
         # ---------------- 工具条 ----------------
         bar = QHBoxLayout()
@@ -140,7 +140,7 @@ class OrdersPage(QWidget):
         self.orders_hint = head(l1, '我的订单', '共 0 条')
         self.orders_list = VList()
         l1.addWidget(self.orders_list, 1)
-        self.orders_pager = Pager(6)
+        self.orders_pager = Pager(5)
         self.orders_pager.changed.connect(self._on_orders_page)
         l1.addWidget(self.orders_pager)
         top.addWidget(c1)
@@ -150,7 +150,7 @@ class OrdersPage(QWidget):
         self.hall_hint = head(l2, '抢单大厅', '共 0 条')
         self.hall_list = VList()
         l2.addWidget(self.hall_list, 1)
-        self.hall_pager = Pager(6)
+        self.hall_pager = Pager(5)
         self.hall_pager.changed.connect(self._on_hall_page)
         l2.addWidget(self.hall_pager)
         top.addWidget(c2)
@@ -160,8 +160,8 @@ class OrdersPage(QWidget):
         self.img_panel = ImagePanel()
         l3.addWidget(self.img_panel, 1)
         top.addWidget(c3)
-        top.setSizes([400, 400, 460])
-        outer.addWidget(top, 3)
+        top.setSizes([420, 420, 500])
+        outer.addWidget(top, 5)
 
         # ---------------- 下排页签 ----------------
         c4, l4 = card()
@@ -183,7 +183,7 @@ class OrdersPage(QWidget):
         hl.addLayout(hrow)
         self.hist_list = VList()
         hl.addWidget(self.hist_list, 1)
-        self.hist_pager = Pager(6)
+        self.hist_pager = Pager(4)
         self.hist_pager.changed.connect(self._on_hist_page)
         hl.addWidget(self.hist_pager)
         self.tabs.addTab(hist_tab, '本地历史订单')
@@ -205,7 +205,8 @@ class OrdersPage(QWidget):
             QHeaderView.ResizeMode.Stretch)
         il.addWidget(self.income_table, 1)
         self.tabs.addTab(income_tab, '订单收入')
-        outer.addWidget(c4, 2)
+        c4.setMaximumHeight(300)
+        outer.addWidget(c4, 3)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -353,43 +354,14 @@ class OrdersPage(QWidget):
         btn.setObjectName('primary')
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setFixedWidth(64)
-        btn.clicked.connect(lambda _=False, oid=r['oid']: self._confirm_grab(oid))
+        btn.clicked.connect(
+            lambda _=False, oid=r['oid']: confirm_grab(self, oid, self._on_grab_done))
         lay.addWidget(btn)
 
         box.setToolTip(f'{r["game"]}\n点击查看订单图片')
         if r['oid']:
             box.clicked.connect(lambda oid=r['oid']: self.img_panel.set_order(oid))
         return box
-
-    def _hall_info(self, order_id: str) -> dict[str, Any]:
-        for item in as_list(read_json(IOG_FILE)):
-            if str(item.get('orderId') or '') == order_id:
-                return item
-        return {}
-
-    def _confirm_grab(self, order_id: str) -> None:
-        """抢单是真实业务动作，二次确认防误触"""
-        if not order_id:
-            return
-        info = self._hall_info(order_id)
-        game = str(info.get('gameName') or '-')
-        project = str(info.get('project') or '-')
-        fee = money(info.get('recFee'))
-        text = (f'{game} · {project}\n\n价格 {fee} · 单号 {short(order_id, 26)}\n'
-                '抢单后订单会进入「我的订单」，确认抢单？')
-        ans = QMessageBox.question(self, '确认抢单', text)
-        if ans != QMessageBox.StandardButton.Yes:
-            return
-        toast(self, '正在抢单，请稍候…')
-        threading.Thread(target=self._grab_worker, args=(order_id,),
-                         daemon=True).start()
-
-    def _grab_worker(self, order_id: str) -> None:
-        try:
-            ok, msg = rec_order_internal(order_id)
-        except Exception as exc:  # noqa: BLE001 - 异常也回 UI 提示
-            ok, msg = False, f'抢单异常：{exc}'
-        self.grab_done.emit(bool(ok), str(msg or ''))
 
     def _on_grab_done(self, ok: bool, msg: str) -> None:
         toast(self, msg or ('抢单成功' if ok else '抢单失败'), ok=ok)
@@ -601,3 +573,50 @@ class OrdersPage(QWidget):
                 cell = QTableWidgetItem(str(row.get(field) or ''))
                 cell.setToolTip(str(row.get(field) or ''))
                 self.income_table.setItem(r, c, cell)
+
+
+# --------------------------------------------------------------------------- #
+# 大厅抢单（首页与订单管理页共用）
+# --------------------------------------------------------------------------- #
+class _GrabWorker(QObject):
+    """承载抢单结果信号：后台线程 emit，UI 线程接收"""
+
+    done = Signal(bool, str)
+
+
+def _hall_info(order_id: str) -> dict[str, Any]:
+    for item in as_list(read_json(IOG_FILE)):
+        if str(item.get('orderId') or '') == order_id:
+            return item
+    return {}
+
+
+def confirm_grab(parent: QWidget, order_id: str, on_done) -> None:  # noqa: ANN001 - 回调
+    """二次确认后在后台抢单，完成后在 UI 线程回调 on_done(ok, msg)。"""
+    if not order_id:
+        return
+    info = _hall_info(order_id)
+    game = str(info.get('gameName') or '-')
+    project = str(info.get('project') or '-')
+    text = (f'{game} · {project}\n\n价格 {money(info.get("recFee"))} · '
+            f'单号 {short(order_id, 26)}\n抢单后订单会进入「我的订单」，确认抢单？')
+    if QMessageBox.question(parent, '确认抢单', text) != QMessageBox.StandardButton.Yes:
+        return
+    toast(parent, '正在抢单，请稍候…')
+
+    worker = _GrabWorker(parent)
+
+    def _finish(ok: bool, msg: str) -> None:
+        worker.deleteLater()
+        on_done(bool(ok), str(msg))
+
+    worker.done.connect(_finish)
+
+    def _work() -> None:
+        try:
+            ok, msg = rec_order_internal(order_id)
+        except Exception as exc:  # noqa: BLE001 - 异常也回 UI 提示
+            ok, msg = False, f'抢单异常：{exc}'
+        worker.done.emit(bool(ok), str(msg or ''))
+
+    threading.Thread(target=_work, daemon=True).start()

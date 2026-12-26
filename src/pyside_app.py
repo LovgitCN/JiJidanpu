@@ -1,9 +1,7 @@
 """集鸡蛋铺接单助手 · PySide6 界面入口
 
-设计原则：
-- 界面只用 Qt 原生控件 + 一份精简 QSS，不做自定义绘制（毛玻璃/背景图等全部舍弃）
-- 业务内核完全复用 jdp_* 模块：轮询器写 JSON，界面定时读文件，两层零耦合
-- 内存目标：去掉 WebView2 后从 ~530MB 降到 150MB 以内
+布局：左侧固定侧边栏（品牌 / 导航 / 账号 / 启动游戏）+ 右侧内容区，
+每个页面顶部统一「大标题 + 副标题」，卡片圆角统一，全部使用 Qt 原生控件。
 
 页面拆分：
     pyside_ui.py              主题 QSS / 卡片 / 分页 / 图片面板等公共件
@@ -21,7 +19,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,8 +27,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMenu,
     QPushButton,
@@ -44,22 +40,27 @@ import auth
 import jdp_common
 import jdp_data
 import jdp_game
-from jdp_common import (
-    ICON_FILE,
-    IOG_FILE,
-    ORDER_FILE,
-    SETTINGS,
-    as_list,
-    money,
-    read_json,
-    save_settings,
-)
+from jdp_common import ICON_FILE, IOG_FILE, ORDER_FILE, SETTINGS, as_list, money, read_json, save_settings
 from jdp_pollers import HALL_POLLER, MY_ORDER_POLLER
-from pyside_pages_orders import OrdersPage
+from pyside_pages_orders import OrdersPage, confirm_grab
 from pyside_pages_private import PrivatePage
 from pyside_pages_settings import SettingsPage
 from pyside_pages_wuwa import WuwaPage
-from pyside_ui import QSS, card, ghost, metric, toast
+from pyside_ui import (
+    QSS,
+    ClickCard,
+    Pager,
+    VList,
+    card,
+    divider,
+    ghost,
+    head,
+    head_action,
+    metric_card,
+    page_head,
+    pill,
+    toast,
+)
 
 APP_NAME = '集鸡蛋铺接单助手'
 
@@ -70,7 +71,7 @@ def window_title() -> str:
     return f'{APP_NAME} · {Path(data_dir).name}' if data_dir else APP_NAME
 
 
-# 顶部导航（顺序与下方 self.pages 一一对应）
+# 侧边导航（顺序与下方 self.pages 一一对应）
 NAV_ITEMS = ['首页', '订单管理', '私单', '鸣潮', '设置']
 
 
@@ -84,52 +85,62 @@ class LoginWindow(QWidget):
         super().__init__()
         self.setObjectName('loginRoot')
         self.setWindowTitle(f'{window_title()} · 登录')
-        self.setFixedSize(420, 400)
+        self.setFixedSize(460, 480)
         self.login_done.connect(self._on_login_done)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(48, 40, 48, 32)
-        layout.setSpacing(14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(40, 36, 40, 36)
 
-        title = QLabel('登录')
-        f = QFont()
-        f.setPointSize(17)
-        f.setBold(True)
-        title.setFont(f)
-        layout.addWidget(title)
-        sub = QLabel('集鸡蛋铺接单助手')
-        sub.setObjectName('hint')
-        layout.addWidget(sub)
-        layout.addSpacing(8)
+        frame, lay = card()
+        outer.addWidget(frame)
+        lay.setContentsMargins(30, 28, 30, 26)
+        lay.setSpacing(12)
+
+        brand = QLabel('集鸡蛋铺')
+        brand.setObjectName('pageTitle')
+        lay.addWidget(brand)
+        sub = QLabel('接单助手 · 请先登录账号')
+        sub.setObjectName('pageSub')
+        lay.addWidget(sub)
+        lay.addSpacing(10)
 
         saved_user = str(SETTINGS.get('login_username') or '')
         saved_pwd = _decode_pwd(str(SETTINGS.get('login_password') or ''))
 
+        label = QLabel('账号')
+        label.setObjectName('hint')
+        lay.addWidget(label)
         self.edit_user = QLineEdit(saved_user)
         self.edit_user.setPlaceholderText('用户名')
+        self.edit_user.setMinimumHeight(36)
+        lay.addWidget(self.edit_user)
+
+        label = QLabel('密码')
+        label.setObjectName('hint')
+        lay.addWidget(label)
         self.edit_pwd = QLineEdit(saved_pwd)
         self.edit_pwd.setPlaceholderText('密码')
         self.edit_pwd.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edit_pwd.setMinimumHeight(36)
+        lay.addWidget(self.edit_pwd)
+        self.edit_pwd.returnPressed.connect(self._start_login)
+
         self.chk_remember = QCheckBox('记住账号密码')
         self.chk_remember.setChecked(bool(saved_user))
-
-        layout.addWidget(self.edit_user)
-        layout.addWidget(self.edit_pwd)
-        layout.addWidget(self.chk_remember)
-        layout.addSpacing(6)
+        lay.addWidget(self.chk_remember)
 
         self.btn_login = QPushButton('登 录')
         self.btn_login.setObjectName('primary')
-        self.btn_login.setMinimumHeight(38)
+        self.btn_login.setMinimumHeight(40)
         self.btn_login.clicked.connect(self._start_login)
-        layout.addWidget(self.btn_login)
+        lay.addSpacing(6)
+        lay.addWidget(self.btn_login)
 
         self.lbl_status = QLabel('')
         self.lbl_status.setObjectName('hint')
-        layout.addWidget(self.lbl_status)
-        layout.addStretch(1)
-
-        self.edit_pwd.returnPressed.connect(self._start_login)
+        self.lbl_status.setWordWrap(True)
+        lay.addWidget(self.lbl_status)
+        lay.addStretch(1)
 
     def _start_login(self) -> None:
         user = self.edit_user.text().strip()
@@ -175,149 +186,194 @@ def _decode_pwd(raw: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 首页
+# 首页：概览指标 + 我的订单 + 抢单大厅
 # --------------------------------------------------------------------------- #
 class HomePage(QWidget):
+    open_orders = Signal()  # 请求切到订单管理页
+
     def __init__(self) -> None:
         super().__init__()
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(12)
+        self.hall_kw = ''
+        self._hall_rows: list[dict] = []
 
-        # ---- 左栏：我的订单 + 统计 ----
-        left = QVBoxLayout()
-        left.setSpacing(12)
-        c1, l1 = card('我的订单')
-        row = QHBoxLayout()
-        row.setSpacing(28)
-        self.m_total = metric('总金额', '¥0.00')
-        self.m_verify = metric('验收中', '¥0.00')
-        self.m_grind = metric('代肝中', '¥0.00')
-        for m in (self.m_total, self.m_verify, self.m_grind):
-            row.addWidget(m)
-        row.addStretch(1)
-        l1.addLayout(row)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(16)
 
-        self.order_list = QListWidget()
-        self.order_list.setMinimumHeight(220)
-        l1.addWidget(self.order_list, 1)
-        left.addWidget(c1, 1)
+        page_head(outer, '首页', '接单概览 · 数据每 3 秒自动刷新')
 
-        self.lbl_hint = QLabel('数据每 3 秒自动刷新')
-        self.lbl_hint.setObjectName('hint')
-        left.addWidget(self.lbl_hint)
-        left_box = QWidget()
-        left_box.setLayout(left)
-        left_box.setMinimumWidth(420)
-        outer.addWidget(left_box, 1)
+        metrics = QHBoxLayout()
+        metrics.setSpacing(14)
+        self.m_total = metric_card('总金额', '¥0.00')
+        self.m_verify = metric_card('验收中', '¥0.00')
+        self.m_grind = metric_card('代肝中', '¥0.00')
+        self.m_hall = metric_card('大厅在架', '0 条')
+        for m in (self.m_total, self.m_verify, self.m_grind, self.m_hall):
+            metrics.addWidget(m, 1)
+        outer.addLayout(metrics)
 
-        # ---- 右栏：抢单大厅 ----
-        c2, l2 = card('抢单大厅')
-        self.hall_count = QLabel('—')
-        self.hall_count.setObjectName('hint')
-        l2.addWidget(self.hall_count)
+        body = QHBoxLayout()
+        body.setSpacing(16)
 
-        self.hall_list = QListWidget()
+        # 我的订单
+        c1, l1 = card()
+        btn_more = ghost('查看全部')
+        btn_more.clicked.connect(self.open_orders.emit)
+        self.orders_hint = head_action(l1, '我的订单', '共 0 条', btn_more)
+        self.orders_list = VList()
+        l1.addWidget(self.orders_list, 1)
+        body.addWidget(c1, 1)
+
+        # 抢单大厅
+        c2, l2 = card()
+        self.hall_hint = head(l2, '抢单大厅', '共 0 条')
+        self.hall_search = QLineEdit()
+        self.hall_search.setPlaceholderText('搜索项目 / 游戏 / 单号')
+        self.hall_search.textChanged.connect(self._on_search)
+        l2.addWidget(self.hall_search)
+        self.hall_list = VList()
         l2.addWidget(self.hall_list, 1)
+        self.hall_pager = Pager(6)
+        self.hall_pager.changed.connect(lambda _p: (self.hall_list.reset(), self.refresh()))
+        l2.addWidget(self.hall_pager)
+        body.addWidget(c2, 1)
 
-        pager = QHBoxLayout()
-        pager.setSpacing(4)
-        pager.addStretch(1)
-        self.btn_prev = ghost('‹')
-        self.btn_prev.setFixedWidth(34)
-        self.btn_next = ghost('›')
-        self.btn_next.setFixedWidth(34)
-        self.lbl_page = QLabel('1 / 1')
-        self.lbl_page.setObjectName('hint')
-        self.btn_prev.clicked.connect(lambda: self._goto(self._page - 1))
-        self.btn_next.clicked.connect(lambda: self._goto(self._page + 1))
-        pager.addWidget(self.btn_prev)
-        pager.addWidget(self.lbl_page)
-        pager.addWidget(self.btn_next)
-        pager.addStretch(1)
-        l2.addLayout(pager)
-        outer.addWidget(c2, 1)
-
-        self._page = 1
-        self._per = 6
-        self._hall_items: list[dict] = []
+        outer.addLayout(body, 1)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(3000)
         self.refresh()
 
+    def _on_search(self, text: str) -> None:
+        self.hall_kw = str(text or '')
+        self.hall_list.reset()
+        self.hall_pager.reset()
+        self.refresh()
+
     def refresh(self) -> None:
-        # 我的订单统计
+        # 统计
         try:
             amt = jdp_data.my_order_amounts()
             self.m_total._value_label.setText(f'¥{amt["total"]:,.2f}')  # noqa: SLF001
             self.m_verify._value_label.setText(  # noqa: SLF001
-                f'¥{amt["verify"]:,.2f}  {amt["verify_count"]}单')
+                f'¥{amt["verify"]:,.2f} · {amt["verify_count"]}单')
             self.m_grind._value_label.setText(  # noqa: SLF001
-                f'¥{amt["grind"]:,.2f}  {amt["grind_count"]}单')
+                f'¥{amt["grind"]:,.2f} · {amt["grind_count"]}单')
         except Exception:  # noqa: BLE001
             pass
 
-        # 我的订单列表
+        # 我的订单（最新 8 条）
         try:
             orders = as_list(read_json(ORDER_FILE))
-            self._render_orders(orders[:20])
+            rows = [{
+                'oid': str(o.get('orderId') or ''),
+                'view': str(o.get('orderIdView') or '') or str(o.get('orderId') or ''),
+                'proj': str(o.get('project') or ''),
+                'sta': str(o.get('orderSta') or ''),
+                'fee': money(o.get('recFee')),
+            } for o in reversed(orders[-8:])]
+            self.orders_hint.setText(f'共 {len(orders)} 条')
+            self.orders_list.render(str(rows), rows, self._build_order_row,
+                                    empty='暂无订单数据')
         except Exception:  # noqa: BLE001
             pass
 
         # 抢单大厅
         try:
             items = as_list(read_json(IOG_FILE))
-            self._hall_items = [x for x in items if str(x.get('project') or '').strip()]
-            self.hall_count.setText(f'{len(self._hall_items)} 条可用订单')
-            self._render_hall()
+            kw = self.hall_kw.strip().lower()
+            if kw:
+                items = [x for x in items
+                         if any(kw in str(v).lower() for v in x.values())]
+            self.m_hall._value_label.setText(f'{len(items)} 条')  # noqa: SLF001
+            self.hall_hint.setText(f'共 {len(items)} 条')
+            self.hall_pager.set_total(len(items))
+            per = self.hall_pager.per
+            start = (self.hall_pager.page - 1) * per
+            rows = [{
+                'oid': str(x.get('orderId') or ''),
+                'view': (str(x.get('orderIdView') or '') or str(x.get('jionOrder') or '')
+                         or str(x.get('orderId') or '')),
+                'proj': str(x.get('project') or ''),
+                'game': str(x.get('gameName') or ''),
+                'fee': money(x.get('recFee')),
+            } for x in items[start:start + per]]
+            self._hall_rows = rows
+            self.hall_list.render(str(rows), rows, self._build_hall_row,
+                                  empty='大厅暂时没有数据')
         except Exception:  # noqa: BLE001
             pass
 
-    def _render_orders(self, orders: list[dict]) -> None:
-        self.order_list.clear()
-        if not orders:
-            it = QListWidgetItem('暂无订单数据')
-            it.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.order_list.addItem(it)
-            return
-        for o in orders:
-            title = str(o.get('project') or '-')
-            sub = f'{o.get("orderId", "")}   {o.get("orderSta", "")}   ¥{o.get("recFee", "")}'
-            it = QListWidgetItem(f'{title}\n{sub}')
-            it.setToolTip(title)
-            it.setSizeHint(QSize(0, 56))
-            self.order_list.addItem(it)
+    def _build_order_row(self, r: dict) -> QWidget:
+        box = ClickCard()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(5)
+        title = QLabel(r['proj'] or '-')
+        title.setObjectName('itemTitle')
+        title.setWordWrap(True)
+        lay.addWidget(title)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        oid = QLabel(r['view'])
+        oid.setObjectName('mono')
+        row.addWidget(oid)
+        if r['sta']:
+            row.addWidget(pill(r['sta'], 'info'))
+        row.addStretch(1)
+        row.addWidget(pill(r['fee']))
+        lay.addLayout(row)
+        box.setToolTip('点击进入订单管理')
+        box.clicked.connect(self.open_orders.emit)
+        return box
 
-    def _render_hall(self) -> None:
-        pages = max(1, (len(self._hall_items) + self._per - 1) // self._per)
-        self._page = min(max(1, self._page), pages)
-        start = (self._page - 1) * self._per
-        chunk = self._hall_items[start:start + self._per]
+    def _build_hall_row(self, r: dict) -> QWidget:
+        box = ClickCard()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
 
-        self.hall_list.clear()
-        for o in chunk:
-            title = str(o.get('project') or '-')
-            oid = str(o.get('orderId') or '')
-            price = money(o.get('recFee'))
-            it = QListWidgetItem(f'{title}\n{oid}    ¥{price}')
-            it.setToolTip(title)
-            it.setSizeHint(QSize(0, 58))
-            it.setData(Qt.ItemDataRole.UserRole, oid)
-            self.hall_list.addItem(it)
+        body = QWidget()
+        body.setStyleSheet('background: transparent;')
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(5)
+        title = QLabel(r['proj'] or '-')
+        title.setObjectName('itemTitle')
+        title.setWordWrap(True)
+        bl.addWidget(title)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        game = QLabel(r['game'] or r['view'])
+        game.setObjectName('mono')
+        row.addWidget(game)
+        row.addStretch(1)
+        row.addWidget(pill(r['fee']))
+        bl.addLayout(row)
+        lay.addWidget(body, 1)
 
-        self.lbl_page.setText(f'{self._page} / {pages}')
-        self.btn_prev.setEnabled(self._page > 1)
-        self.btn_next.setEnabled(self._page < pages)
+        btn = QPushButton('抢单')
+        btn.setObjectName('primary')
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFixedSize(62, 30)
+        btn.clicked.connect(
+            lambda _=False, oid=r['oid']: confirm_grab(self, oid, self._on_grab_done))
+        lay.addWidget(btn)
+        box.setToolTip('点击进入订单管理查看图片')
+        box.clicked.connect(self.open_orders.emit)
+        return box
 
-    def _goto(self, page: int) -> None:
-        self._page = page
-        self._render_hall()
+    def _on_grab_done(self, ok: bool, msg: str) -> None:
+        toast(self, msg or ('抢单成功' if ok else '抢单失败'), ok=ok)
+        if ok:
+            threading.Thread(target=HALL_POLLER.force_poll, daemon=True).start()
+            self.hall_list.reset()
+            self.refresh()
 
 
 # --------------------------------------------------------------------------- #
-# 主窗口
+# 主窗口：左侧栏 + 内容区
 # --------------------------------------------------------------------------- #
 class MainWindow(QMainWindow):
     game_done = Signal(bool, str)
@@ -325,47 +381,29 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(window_title())
-        self.resize(1280, 820)
+        self.resize(1320, 860)
         self.tray: QSystemTrayIcon | None = None
         self.game_done.connect(self._on_game_done)
 
         central = QWidget()
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
+        root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # 顶部导航
-        nav_bar = QWidget()
-        nav_bar.setFixedHeight(56)
-        nav = QHBoxLayout(nav_bar)
-        nav.setContentsMargins(16, 8, 16, 8)
-        nav.setSpacing(4)
+        root.addWidget(self._build_sidebar())
 
+        content = QWidget()
+        content_lay = QVBoxLayout(content)
+        content_lay.setContentsMargins(24, 20, 24, 20)
+        content_lay.setSpacing(0)
         self.stack = QStackedWidget()
-        self.nav_btns: list[QPushButton] = []
-        for idx, label in enumerate(NAV_ITEMS):
-            btn = QPushButton(label)
-            btn.setObjectName('nav')
-            btn.setCheckable(True)
-            btn.setChecked(idx == 0)
-            btn.clicked.connect(lambda _=False, i=idx: self.switch(i))
-            nav.addWidget(btn)
-            self.nav_btns.append(btn)
-        nav.addStretch(1)
+        content_lay.addWidget(self.stack)
+        root.addWidget(content, 1)
 
-        self.btn_game = ghost('启动游戏')
-        self.btn_game.clicked.connect(self._launch_game)
-        nav.addWidget(self.btn_game)
-
-        self.lbl_user = QLabel('未登录')
-        self.lbl_user.setObjectName('hint')
-        nav.addWidget(self.lbl_user)
-
-        root.addWidget(nav_bar)
-        root.addWidget(self.stack, 1)
-
-        self.pages: list[QWidget] = [HomePage(), OrdersPage(), PrivatePage(),
+        self.home = HomePage()
+        self.home.open_orders.connect(lambda: self.switch(1))
+        self.pages: list[QWidget] = [self.home, OrdersPage(), PrivatePage(),
                                      WuwaPage(), SettingsPage()]
         for page in self.pages:
             self.stack.addWidget(page)
@@ -377,6 +415,57 @@ class MainWindow(QMainWindow):
         if SETTINGS.get('always_on_top'):
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.show()
+
+    # ---- 侧边栏 ----
+    def _build_sidebar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName('sidebar')
+        bar.setFixedWidth(212)
+        lay = QVBoxLayout(bar)
+        lay.setContentsMargins(14, 20, 14, 16)
+        lay.setSpacing(4)
+
+        brand_box = QWidget()
+        brand_box.setStyleSheet('background: transparent;')
+        bl = QVBoxLayout(brand_box)
+        bl.setContentsMargins(6, 0, 6, 0)
+        bl.setSpacing(2)
+        brand = QLabel('集鸡蛋铺')
+        brand.setObjectName('brand')
+        sub = QLabel('接单助手')
+        sub.setObjectName('brandSub')
+        bl.addWidget(brand)
+        bl.addWidget(sub)
+        lay.addWidget(brand_box)
+        lay.addSpacing(18)
+
+        self.nav_btns: list[QPushButton] = []
+        for idx, label in enumerate(NAV_ITEMS):
+            btn = QPushButton(label)
+            btn.setObjectName('side')
+            btn.setCheckable(True)
+            btn.setChecked(idx == 0)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, i=idx: self.switch(i))
+            lay.addWidget(btn)
+            self.nav_btns.append(btn)
+
+        lay.addStretch(1)
+        lay.addWidget(divider())
+        lay.addSpacing(10)
+
+        self.lbl_user = QLabel('未登录')
+        self.lbl_user.setObjectName('sideUser')
+        self.lbl_user.setWordWrap(True)
+        lay.addWidget(self.lbl_user)
+        lay.addSpacing(8)
+
+        self.btn_game = QPushButton('启动游戏')
+        self.btn_game.setObjectName('primary')
+        self.btn_game.setMinimumHeight(34)
+        self.btn_game.clicked.connect(self._launch_game)
+        lay.addWidget(self.btn_game)
+        return bar
 
     def switch(self, idx: int) -> None:
         for i, btn in enumerate(self.nav_btns):
@@ -392,7 +481,7 @@ class MainWindow(QMainWindow):
     def _refresh_user(self) -> None:
         try:
             ov = jdp_data.overview()
-            self.lbl_user.setText(f'{ov["name"]} · {ov["account"]}')
+            self.lbl_user.setText(f'{ov["name"]}\n{ov["account"]}')
         except Exception:  # noqa: BLE001
             self.lbl_user.setText('未登录')
 

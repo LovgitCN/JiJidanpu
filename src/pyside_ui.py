@@ -33,103 +33,163 @@ from jdp_common import IMG_EXTS, img_dir_for
 # --------------------------------------------------------------------------- #
 QSS = """
 * { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; }
-QWidget { color: #d8dee9; font-size: 13px; }
-QMainWindow, QDialog, QStackedWidget { background: #14161c; }
-QWidget#loginRoot { background: #14161c; }
+QWidget { color: #e6ebf5; font-size: 13px; }
+QMainWindow, QDialog, QStackedWidget { background: #0d1017; }
+QWidget#loginRoot { background: #0d1017; }
 QWidget#scrollHost { background: transparent; }
+
+/* ---------------- 结构 ---------------- */
 QFrame#card {
-    background: #1c1f27; border: 1px solid #262b36; border-radius: 10px;
+    background: #161a23; border: 1px solid #232b39; border-radius: 14px;
 }
-QFrame#listItem {
-    background: #1a1e26; border: 1px solid #262b36; border-radius: 8px;
+QFrame#metricCard {
+    background: #141821; border: 1px solid #232b39; border-radius: 12px;
 }
-QFrame#listItem:hover { border-color: #3d6ff2; }
-QFrame#listItem[settle="ok"] { border-color: #2f4a3a; }
-QFrame#listItem[settle="warn"] { border-color: #4a3f2a; }
-QLabel#cardTitle { font-size: 14px; font-weight: 600; color: #eef2f8; }
-QLabel#hint { color: #7b8494; font-size: 12px; }
-QLabel#itemTitle { font-size: 13px; color: #e8ecf4; }
-QLabel#mono { color: #7b8494; font-size: 11.5px; font-family: Consolas, monospace; }
-QLabel#metricValue { font-size: 17px; font-weight: 600; color: #eef2f8; }
-QLabel#metricLabel { font-size: 11px; color: #7b8494; }
+QFrame#divider { background: #232b39; border: none; }
+QWidget#sidebar { background: #11141b; border-right: 1px solid #1c2230; }
+
+/* ---------------- 文字 ---------------- */
+QLabel#brand { font-size: 15px; font-weight: 700; color: #f2f6ff; }
+QLabel#brandSub { font-size: 11px; color: #5d687c; }
+QLabel#pageTitle { font-size: 19px; font-weight: 700; color: #f2f6ff; }
+QLabel#pageSub { font-size: 12px; color: #737e91; }
+QLabel#cardTitle { font-size: 14px; font-weight: 600; color: #eaf0fb; }
+QLabel#hint { color: #737e91; font-size: 12px; }
+QLabel#itemTitle { font-size: 13px; color: #e6ebf5; }
+QLabel#mono { color: #7c879b; font-size: 11.5px; font-family: Consolas, monospace; }
+QLabel#metricValue { font-size: 22px; font-weight: 700; color: #f2f6ff; }
+QLabel#metricLabel { font-size: 11.5px; color: #737e91; }
+QLabel#sideUser { font-size: 12px; color: #a3adc0; }
+
 QLabel#pillOk {
-    background: #1e3a2c; color: #6ee7a8; border-radius: 7px;
-    padding: 1px 8px; font-size: 11px;
+    background: #153327; color: #4ade80; border-radius: 9px;
+    padding: 2px 9px; font-size: 11px;
 }
 QLabel#pillWarn {
-    background: #3a3320; color: #f0c264; border-radius: 7px;
-    padding: 1px 8px; font-size: 11px;
+    background: #33290f; color: #fbbf24; border-radius: 9px;
+    padding: 2px 9px; font-size: 11px;
 }
 QLabel#pillInfo {
-    background: #232b3d; color: #9db8ff; border-radius: 7px;
-    padding: 1px 8px; font-size: 11px;
+    background: #1b2740; color: #9db8ff; border-radius: 9px;
+    padding: 2px 9px; font-size: 11px;
 }
 QLabel#toastOk {
-    background: #1e3a2c; color: #b9f6d0; border: 1px solid #2f5c45;
-    border-radius: 8px; padding: 8px 16px; font-size: 13px;
+    background: #153327; color: #b9f6d0; border: 1px solid #2c5a45;
+    border-radius: 10px; padding: 9px 18px; font-size: 13px;
 }
 QLabel#toastErr {
-    background: #3a2226; color: #ffc7cd; border: 1px solid #5c2f36;
-    border-radius: 8px; padding: 8px 16px; font-size: 13px;
+    background: #3a2126; color: #ffc7cd; border: 1px solid #5c2f36;
+    border-radius: 10px; padding: 9px 18px; font-size: 13px;
 }
+
+/* ---------------- 按钮 ---------------- */
 QPushButton {
-    background: #242a35; border: 1px solid #2e3542; border-radius: 7px;
-    padding: 6px 14px; color: #d8dee9;
+    background: #1b212c; border: 1px solid #262f3e; border-radius: 8px;
+    padding: 7px 14px; color: #dbe3f0;
 }
-QPushButton:hover { background: #2b3240; }
-QPushButton:disabled { color: #5a6270; }
+QPushButton:hover { background: #212936; border-color: #334054; }
+QPushButton:pressed { background: #182029; }
+QPushButton:disabled { color: #4e586b; border-color: #1d2531; }
 QPushButton#primary {
-    background: #3d6ff2; border: none; color: #ffffff; font-weight: 600;
+    background: #5b8cff; border: none; color: #ffffff; font-weight: 600;
 }
-QPushButton#primary:hover { background: #4a7bf5; }
-QPushButton#primary:disabled { background: #2b3a5c; color: #8a94a6; }
-QPushButton#ghost { background: transparent; border: none; color: #9db8ff; padding: 4px 8px; }
-QPushButton#ghost:hover { background: #232833; }
-QPushButton#danger { background: transparent; border: none; color: #ff8b98; padding: 4px 8px; }
-QPushButton#danger:hover { background: #33222a; }
-QPushButton#thumb { background: #14161c; border: 1px solid #2e3542; border-radius: 6px; }
-QPushButton#thumb:hover { border-color: #3d6ff2; }
+QPushButton#primary:hover { background: #6d9aff; }
+QPushButton#primary:pressed { background: #4d7cf0; }
+QPushButton#primary:disabled { background: #2a3550; color: #7c879b; }
+QPushButton#ghost {
+    background: transparent; border: none; color: #9db8ff; padding: 5px 9px;
+}
+QPushButton#ghost:hover { background: #1a2130; }
+QPushButton#danger {
+    background: transparent; border: none; color: #f87171; padding: 5px 9px;
+}
+QPushButton#danger:hover { background: #2c1b20; }
+QPushButton#thumb {
+    background: #0f131a; border: 1px solid #232b39; border-radius: 8px;
+}
+QPushButton#thumb:hover { border-color: #5b8cff; }
+
+/* 侧边导航 */
+QPushButton#side {
+    background: transparent; border: none; border-radius: 9px;
+    padding: 10px 14px; text-align: left; color: #a3adc0; font-size: 13.5px;
+}
+QPushButton#side:hover { background: #1a2030; color: #e6ebf5; }
+QPushButton#side:checked {
+    background: #1b2740; color: #cfdcff; font-weight: 600;
+    border-left: 3px solid #5b8cff; padding-left: 11px;
+}
 QPushButton#nav { background: transparent; border: none; border-radius: 8px; padding: 7px 16px; }
-QPushButton#nav:hover { background: #232833; }
-QPushButton#nav:checked { background: #2a3550; color: #9db8ff; font-weight: 600; }
+QPushButton#nav:hover { background: #1a2030; }
+QPushButton#nav:checked { background: #1b2740; color: #9db8ff; font-weight: 600; }
+
+/* ---------------- 输入 ---------------- */
 QLineEdit {
-    background: #1a1e26; border: 1px solid #2e3542; border-radius: 8px;
-    padding: 8px 12px; color: #e8ecf4; selection-background-color: #3d6ff2;
+    background: #10141b; border: 1px solid #232b39; border-radius: 9px;
+    padding: 8px 12px; color: #eaf0fb; selection-background-color: #5b8cff;
 }
-QLineEdit:focus { border-color: #3d6ff2; }
-QCheckBox { color: #9aa4b4; spacing: 7px; }
+QLineEdit:hover { border-color: #2d3a4d; }
+QLineEdit:focus { border-color: #5b8cff; }
+QCheckBox { color: #a3adc0; spacing: 8px; }
 QCheckBox::indicator {
     width: 15px; height: 15px; border-radius: 4px;
-    border: 1px solid #2e3542; background: #1a1e26;
+    border: 1px solid #2d3a4d; background: #10141b;
 }
-QCheckBox::indicator:checked { background: #3d6ff2; border-color: #3d6ff2; }
+QCheckBox::indicator:hover { border-color: #5b8cff; }
+QCheckBox::indicator:checked { background: #5b8cff; border-color: #5b8cff; }
+
+/* ---------------- 列表 / 表格 ---------------- */
 QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item {
-    background: #1a1e26; border: 1px solid #262b36; border-radius: 8px;
-    padding: 9px 12px; margin-bottom: 6px; color: #d8dee9;
+    background: #141821; border: 1px solid #232b39; border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 7px; color: #e6ebf5;
 }
-QListWidget::item:selected { background: #232b3d; border-color: #3d6ff2; }
-QTabWidget::pane { border: 1px solid #262b36; border-radius: 8px; }
+QListWidget::item:hover { border-color: #334054; }
+QListWidget::item:selected { background: #1b2740; border-color: #5b8cff; }
+QFrame#listItem {
+    background: #141821; border: 1px solid #232b39; border-radius: 10px;
+}
+QFrame#listItem:hover { border-color: #334054; background: #171d27; }
+QFrame#listItem[settle="ok"] { border-color: #24503c; }
+QFrame#listItem[settle="warn"] { border-color: #4a3a17; }
+QTabWidget::pane { border: none; background: transparent; }
+QTabBar { background: transparent; }
 QTabBar::tab {
-    background: transparent; color: #8b93a3; padding: 6px 16px; margin-right: 4px;
-    border-radius: 6px;
+    background: #141821; color: #8b95a8; padding: 7px 18px; margin-right: 6px;
+    border-radius: 8px; border: 1px solid #232b39;
 }
-QTabBar::tab:selected { background: #242a35; color: #eef2f8; }
+QTabBar::tab:hover { color: #cfd8e8; border-color: #334054; }
+QTabBar::tab:selected {
+    background: #1b2740; color: #cfdcff; border-color: #2f4570; font-weight: 600;
+}
 QTableWidget {
-    background: transparent; border: none; gridline-color: #262b36;
-    selection-background-color: #232b3d;
+    background: #141821; border: 1px solid #232b39; border-radius: 10px;
+    gridline-color: #1e2532; selection-background-color: #1b2740;
 }
-QTableWidget::item { padding: 4px 6px; }
+QTableWidget::item { padding: 6px 8px; }
 QHeaderView::section {
-    background: #1a1e26; color: #8b93a3; border: none;
-    border-bottom: 1px solid #262b36; padding: 6px;
+    background: #11151d; color: #8b95a8; border: none;
+    border-bottom: 1px solid #232b39; padding: 8px;
 }
+QProgressBar {
+    background: #10141b; border: none; border-radius: 4px; height: 8px;
+}
+QProgressBar::chunk { background: #5b8cff; border-radius: 4px; }
+
+/* ---------------- 滚动 ---------------- */
 QScrollArea { border: none; background: transparent; }
-QScrollBar:vertical { background: transparent; width: 8px; }
-QScrollBar::handle:vertical { background: #2e3542; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }
+QScrollBar::handle:vertical {
+    background: #2b3648; border-radius: 4px; min-height: 32px;
+}
+QScrollBar::handle:vertical:hover { background: #3a4961; }
+QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #2b3648; border-radius: 4px; min-width: 32px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QToolTip {
-    background: #1c1f27; color: #d8dee9; border: 1px solid #2e3542; padding: 4px 8px;
+    background: #181d27; color: #e6ebf5; border: 1px solid #2d3a4d;
+    border-radius: 6px; padding: 5px 9px;
 }
 QSplitter::handle { background: transparent; }
 """
@@ -143,8 +203,8 @@ def card(title: str = '') -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame()
     frame.setObjectName('card')
     lay = QVBoxLayout(frame)
-    lay.setContentsMargins(14, 12, 14, 12)
-    lay.setSpacing(8)
+    lay.setContentsMargins(18, 16, 18, 16)
+    lay.setSpacing(12)
     if title:
         lab = QLabel(title)
         lab.setObjectName('cardTitle')
@@ -152,10 +212,62 @@ def card(title: str = '') -> tuple[QFrame, QVBoxLayout]:
     return frame, lay
 
 
+def page_head(lay: QVBoxLayout, title: str, sub: str = '',
+              action: QWidget | None = None) -> QWidget:
+    """页面标题区：大标题 + 副标题，可带右上角操作按钮；返回容器"""
+    box = QWidget()
+    box.setStyleSheet('background: transparent;')
+    col = QVBoxLayout(box)
+    col.setContentsMargins(2, 0, 0, 0)
+    col.setSpacing(3)
+    t = QLabel(title)
+    t.setObjectName('pageTitle')
+    col.addWidget(t)
+    s = QLabel(sub)
+    s.setObjectName('pageSub')
+    col.addWidget(s)
+    if action is None:
+        lay.addWidget(box)
+    else:
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(box)
+        row.addStretch(1)
+        row.addWidget(action, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addLayout(row)
+    box._sub = s  # noqa: SLF001  供页面刷新时改副标题
+    return box
+
+
+def divider() -> QFrame:
+    """1px 分隔线"""
+    line = QFrame()
+    line.setObjectName('divider')
+    line.setFixedHeight(1)
+    return line
+
+
+def metric_card(label: str, value: str) -> QWidget:
+    """独立指标卡：大号数值 + 标签（首页概览用）"""
+    frame = QFrame()
+    frame.setObjectName('metricCard')
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(16, 14, 16, 14)
+    lay.setSpacing(4)
+    v = QLabel(value)
+    v.setObjectName('metricValue')
+    t = QLabel(label)
+    t.setObjectName('metricLabel')
+    lay.addWidget(v)
+    lay.addWidget(t)
+    frame._value_label = v  # noqa: SLF001  供刷新时更新
+    return frame
+
+
 def head(lay: QVBoxLayout, title: str, hint: str = '') -> QLabel:
     """卡片标题行：左标题 + 右灰色说明，返回说明标签（供刷新时改文字）。"""
     row = QHBoxLayout()
-    row.setSpacing(8)
+    row.setSpacing(10)
     lab = QLabel(title)
     lab.setObjectName('cardTitle')
     row.addWidget(lab)
@@ -163,6 +275,23 @@ def head(lay: QVBoxLayout, title: str, hint: str = '') -> QLabel:
     hint_lab = QLabel(hint)
     hint_lab.setObjectName('hint')
     row.addWidget(hint_lab)
+    lay.addLayout(row)
+    return hint_lab
+
+
+def head_action(lay: QVBoxLayout, title: str, hint: str,
+                action: QWidget) -> QLabel:
+    """卡片标题行（带右侧操作按钮），返回说明标签"""
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    lab = QLabel(title)
+    lab.setObjectName('cardTitle')
+    row.addWidget(lab)
+    row.addStretch(1)
+    hint_lab = QLabel(hint)
+    hint_lab.setObjectName('hint')
+    row.addWidget(hint_lab)
+    row.addWidget(action)
     lay.addLayout(row)
     return hint_lab
 
@@ -268,10 +397,11 @@ class VList(QScrollArea):
         self._sig = sig
         self._clear()
         if not items:
+            self._lay.insertStretch(0, 1)
             lab = QLabel(empty)
             lab.setObjectName('hint')
             lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._lay.insertWidget(0, lab)
+            self._lay.insertWidget(1, lab)
             return
         for item in items:
             self._lay.insertWidget(self._lay.count() - 1, builder(item))
@@ -513,6 +643,8 @@ class ImagePanel(QWidget):
             self._render_empty(f'{self.order_id}  本地暂无图片')
             return
         self._clear()
+        self.grid.setRowStretch(0, 0)
+        self.grid.setColumnStretch(0, 0)
         for idx, path in enumerate(files):
             btn = QPushButton()
             btn.setObjectName('thumb')
@@ -549,7 +681,9 @@ class ImagePanel(QWidget):
         lab = QLabel(text)
         lab.setObjectName('hint')
         lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.grid.addWidget(lab, 0, 0)
+        self.grid.addWidget(lab, 0, 0, 1, self.per_row)
+        self.grid.setRowStretch(0, 1)
+        self.grid.setColumnStretch(0, 1)
         self.hint.setText('')
 
     def _clear(self) -> None:

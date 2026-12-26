@@ -46,7 +46,7 @@ from jdp_wuwa_api import (
     sms_login,
     switch_account,
 )
-from pyside_ui import VList, card, ghost, head, pill, toast
+from pyside_ui import VList, card, ghost, head, head_action, page_head, pill, toast
 
 CAPTCHA_ID = '3f7e2d848ce0cb7e7d019d621e556ce2'  # 极验 v4（库街区场景）
 
@@ -324,19 +324,12 @@ class WuwaPage(QWidget):
         self.login_token.connect(self._on_login_token)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(12)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(14)
 
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
-        self.lbl_cur = QLabel('当前账号：—')
-        self.lbl_cur.setObjectName('hint')
-        bar.addWidget(self.lbl_cur)
-        bar.addStretch(1)
         btn_refresh = ghost('刷新今日数据')
         btn_refresh.clicked.connect(self._refresh_data)
-        bar.addWidget(btn_refresh)
-        outer.addLayout(bar)
+        page_head(outer, '鸣潮', '库街区账号 · 每日签到 · 今日数据', action=btn_refresh)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -344,26 +337,18 @@ class WuwaPage(QWidget):
 
         # 账号管理
         c1, l1 = card()
-        self.acc_hint = head(l1, '账号管理', '0 个账号')
-        acc_bar = QHBoxLayout()
         btn_add = ghost('添加账号')
         btn_add.clicked.connect(self._add_account)
-        acc_bar.addStretch(1)
-        acc_bar.addWidget(btn_add)
-        l1.addLayout(acc_bar)
+        self.acc_hint = head_action(l1, '账号管理', '0 个账号', btn_add)
         self.acc_list = VList()
         l1.addWidget(self.acc_list, 1)
         split.addWidget(c1)
 
         # 每日签到
         c2, l2 = card()
-        self.sign_hint = head(l2, '每日签到', '暂无账号')
-        sign_bar = QHBoxLayout()
         btn_sign_all = ghost('一键全部签到')
         btn_sign_all.clicked.connect(self._sign_all)
-        sign_bar.addStretch(1)
-        sign_bar.addWidget(btn_sign_all)
-        l2.addLayout(sign_bar)
+        self.sign_hint = head_action(l2, '每日签到', '暂无账号', btn_sign_all)
         self.sign_list = VList()
         l2.addWidget(self.sign_list, 1)
         split.addWidget(c2)
@@ -392,8 +377,8 @@ class WuwaPage(QWidget):
     def _refresh_accounts(self) -> None:
         accs = get_accounts()
         active = str(SETTINGS.get('wuwa_token') or '')
-        self.acc_hint.setText(f'{len(accs)} 个账号')
-        self.lbl_cur.setText(f'当前账号：{self._acc_name(accs, active)}')
+        self.acc_hint.setText(
+            f'{len(accs)} 个账号 · 当前 {self._acc_name(accs, active)}')
         rows = [{'token': a['token'], 'name': a['name'], 'active': a['token'] == active,
                  'code': str(((read_cache(a['token']) or {}).get('data') or {})
                              .get('role_id') or '')} for a in accs]
@@ -634,15 +619,21 @@ class WuwaPage(QWidget):
                 w.deleteLater()
 
         if self._err:
+            self.data_lay.addStretch(1)
             lab = QLabel(self._err)
             lab.setObjectName('hint')
             lab.setWordWrap(True)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.data_lay.addWidget(lab)
+            self.data_lay.addStretch(1)
             return
         if not self.data:
+            self.data_lay.addStretch(1)
             lab = QLabel('还没有账号数据：先添加库街区账号，或点「刷新今日数据」')
             lab.setObjectName('hint')
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.data_lay.addWidget(lab)
+            self.data_lay.addStretch(1)
             return
 
         data = self.data

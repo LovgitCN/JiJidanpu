@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -25,7 +26,7 @@ from jdp_common import (
     SETTINGS,
     save_settings,
 )
-from pyside_ui import card, ghost, head, toast
+from pyside_ui import card, head, page_head, toast
 
 
 def _parse_price(text: str) -> tuple[str, bool]:
@@ -44,18 +45,16 @@ class SettingsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(12)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(14)
 
-        bar = QHBoxLayout()
-        tip = QLabel('设置保存在 ui_settings.json，保存后立即生效')
-        tip.setObjectName('hint')
-        bar.addWidget(tip)
-        bar.addStretch(1)
-        btn_save = ghost('保存设置')
+        btn_save = QPushButton('保存设置')
+        btn_save.setObjectName('primary')
+        btn_save.setMinimumHeight(32)
         btn_save.clicked.connect(self._save)
-        bar.addWidget(btn_save)
-        outer.addLayout(bar)
+        page_head(outer, '设置', '保存后立即生效 · 配置写入 ui_settings.json',
+                  action=btn_save)
+        outer.addSpacing(2)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)

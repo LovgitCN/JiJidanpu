@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -38,6 +39,7 @@ from pyside_ui import (
     load_thumb,
     open_path,
     order_images,
+    page_head,
     toast,
 )
 
@@ -108,7 +110,9 @@ class PrivatePage(QWidget):
 
         self.stack = QStackedWidget()
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(14)
+        page_head(outer, '私单', '本地私有订单 · 每单一个文件夹，图片只存本地')
         outer.addWidget(self.stack)
         self.stack.addWidget(self._build_list_view())
         self.stack.addWidget(self._build_detail_view())
@@ -127,7 +131,7 @@ class PrivatePage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
 
-        c, cl = card('私单管理')
+        c, cl = card()
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.edit_name = QLineEdit()
@@ -158,7 +162,7 @@ class PrivatePage(QWidget):
         self.grid = QGridLayout(host)
         self.grid.setContentsMargins(0, 0, 4, 0)
         self.grid.setSpacing(12)
-        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scroll.setWidget(host)
         cl.addWidget(self.scroll, 1)
         lay.addWidget(c, 1)
@@ -208,10 +212,13 @@ class PrivatePage(QWidget):
             return
         for idx, it in enumerate(items):
             self.grid.addWidget(self._build_card(it), idx // _COLS, idx % _COLS)
+        for col in range(_COLS):
+            self.grid.setColumnStretch(col, 1)
 
     def _build_card(self, it: dict) -> QWidget:
         frame, lay = card()
-        frame.setFixedWidth(280)
+        frame.setMinimumWidth(240)
+        frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         cover_path: Path | None = it['cover']
         cover = QLabel()
