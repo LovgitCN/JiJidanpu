@@ -9,7 +9,9 @@ from typing import Dict, Tuple, Optional, Any
 
 import requests
 
-BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
+BASE_DIR = Path(os.environ.get('JDP_DATA_DIR') or (
+    Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False)
+    else Path(__file__).resolve().parent.parent))
 
 # 配置文件路径
 COOKIE_FILE = BASE_DIR / 'jidanpu.json'

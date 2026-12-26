@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import sys
 import traceback
 from ctypes import wintypes
 from pathlib import Path
 
-BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
+BASE_DIR = Path(os.environ.get('JDP_DATA_DIR') or (
+    Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False)
+    else Path(__file__).resolve().parent.parent))
 SETTINGS_FILE = BASE_DIR / 'ui_settings.json'
 LOG_FILE = BASE_DIR / 'window_frame.log'
 

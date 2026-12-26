@@ -7,6 +7,7 @@
 
 图片保存位置: images/<orderId>/xx.jpg  （UI 的抢单大厅/我的订单会读取该目录展示）
 """
+import os
 import sys
 import time
 from pathlib import Path
@@ -19,8 +20,9 @@ import auth  # 复用项目登录模块（cookie 与 UI 共享 jidanpu.json）
 # --------路径配置---------
 # 打包模式（--fetch-img 子进程经 runpy 执行）下以 exe 所在目录为根，
 # 图片/数据文件才能与 UI 共享；源码模式本文件在 src\ 里，数据在仓库根
-BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) \
-    else Path(__file__).resolve().parent.parent
+BASE_DIR = Path(os.environ.get('JDP_DATA_DIR') or (
+    Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False)
+    else Path(__file__).resolve().parent.parent))
 IOG_FILE = BASE_DIR / 'iog.json'                    # 抢单大厅数据（轮询器/爬虫写入）
 IMG_DIR = BASE_DIR / 'images'                       # 图片保存根目录
 
