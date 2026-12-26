@@ -16,8 +16,10 @@
 from __future__ import annotations
 
 import base64
+import os
 import sys
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QIcon
@@ -61,6 +63,13 @@ from pyside_ui import QSS, card, ghost, metric, toast
 
 APP_NAME = '集鸡蛋铺接单助手'
 
+
+def window_title() -> str:
+    """窗口标题：用 JDP_DATA_DIR 覆盖数据目录时带上目录名，便于区分多套数据"""
+    data_dir = os.environ.get('JDP_DATA_DIR')
+    return f'{APP_NAME} · {Path(data_dir).name}' if data_dir else APP_NAME
+
+
 # 顶部导航（顺序与下方 self.pages 一一对应）
 NAV_ITEMS = ['首页', '订单管理', '私单', '鸣潮', '设置']
 
@@ -74,7 +83,7 @@ class LoginWindow(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName('loginRoot')
-        self.setWindowTitle(f'{APP_NAME} · 登录')
+        self.setWindowTitle(f'{window_title()} · 登录')
         self.setFixedSize(420, 400)
         self.login_done.connect(self._on_login_done)
 
@@ -315,7 +324,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(window_title())
         self.resize(1280, 820)
         self.tray: QSystemTrayIcon | None = None
         self.game_done.connect(self._on_game_done)
