@@ -1,9 +1,16 @@
-"""集鸡蛋铺接单助手 · PySide6 界面（简洁原生控件版）
+"""集鸡蛋铺接单助手 · PySide6 界面入口
 
 设计原则：
 - 界面只用 Qt 原生控件 + 一份精简 QSS，不做自定义绘制（毛玻璃/背景图等全部舍弃）
 - 业务内核完全复用 jdp_* 模块：轮询器写 JSON，界面定时读文件，两层零耦合
 - 内存目标：去掉 WebView2 后从 ~530MB 降到 150MB 以内
+
+页面拆分：
+    pyside_ui.py              主题 QSS / 卡片 / 分页 / 图片面板等公共件
+    pyside_pages_orders.py    订单管理（我的订单 / 抢单大厅 / 历史 / 收入）
+    pyside_pages_private.py   私单（本地图片库）
+    pyside_pages_wuwa.py      鸣潮（库街区账号 / 签到 / 今日数据）
+    pyside_pages_settings.py  设置（置顶 / 大厅提醒 / 微信群监听）
 """
 
 from __future__ import annotations
@@ -17,110 +24,45 @@ from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMessageBox,
+    QMenu,
     QPushButton,
-    QScrollArea,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 import auth
+import jdp_common
 import jdp_data
-from jdp_common import ICON_FILE, IOG_FILE, SETTINGS, as_list, money, read_json, save_settings
+import jdp_game
+from jdp_common import (
+    ICON_FILE,
+    IOG_FILE,
+    ORDER_FILE,
+    SETTINGS,
+    as_list,
+    money,
+    read_json,
+    save_settings,
+)
 from jdp_pollers import HALL_POLLER, MY_ORDER_POLLER
+from pyside_pages_orders import OrdersPage
+from pyside_pages_private import PrivatePage
+from pyside_pages_settings import SettingsPage
+from pyside_pages_wuwa import WuwaPage
+from pyside_ui import QSS, card, ghost, metric, toast
 
 APP_NAME = '集鸡蛋铺接单助手'
 
-# --------------------------------------------------------------------------- #
-# 主题：深色简洁风（单一 QSS，无任何自定义绘制）
-# --------------------------------------------------------------------------- #
-QSS = """
-* { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; }
-QWidget { color: #d8dee9; font-size: 13px; }
-QMainWindow, QDialog, QStackedWidget { background: #14161c; }
-QWidget#loginRoot { background: #14161c; }
-QFrame#card {
-    background: #1c1f27; border: 1px solid #262b36; border-radius: 10px;
-}
-QLabel#cardTitle { font-size: 14px; font-weight: 600; color: #eef2f8; }
-QLabel#hint { color: #7b8494; font-size: 12px; }
-QLabel#metricValue { font-size: 17px; font-weight: 600; color: #eef2f8; }
-QLabel#metricLabel { font-size: 11px; color: #7b8494; }
-QPushButton {
-    background: #242a35; border: 1px solid #2e3542; border-radius: 7px;
-    padding: 6px 14px; color: #d8dee9;
-}
-QPushButton:hover { background: #2b3240; }
-QPushButton:disabled { color: #5a6270; }
-QPushButton#primary {
-    background: #3d6ff2; border: none; color: #ffffff; font-weight: 600;
-}
-QPushButton#primary:hover { background: #4a7bf5; }
-QPushButton#primary:disabled { background: #2b3a5c; color: #8a94a6; }
-QPushButton#nav { background: transparent; border: none; border-radius: 8px; padding: 7px 16px; }
-QPushButton#nav:hover { background: #232833; }
-QPushButton#nav:checked { background: #2a3550; color: #9db8ff; font-weight: 600; }
-QLineEdit {
-    background: #1a1e26; border: 1px solid #2e3542; border-radius: 8px;
-    padding: 9px 12px; color: #e8ecf4; selection-background-color: #3d6ff2;
-}
-QLineEdit:focus { border-color: #3d6ff2; }
-QCheckBox { color: #9aa4b4; spacing: 7px; }
-QCheckBox::indicator {
-    width: 15px; height: 15px; border-radius: 4px;
-    border: 1px solid #2e3542; background: #1a1e26;
-}
-QCheckBox::indicator:checked { background: #3d6ff2; border-color: #3d6ff2; }
-QListWidget {
-    background: transparent; border: none; outline: none;
-}
-QListWidget::item {
-    background: #1a1e26; border: 1px solid #262b36; border-radius: 8px;
-    padding: 9px 12px; margin-bottom: 6px; color: #d8dee9;
-}
-QListWidget::item:selected { background: #232b3d; border-color: #3d6ff2; }
-QScrollArea { border: none; background: transparent; }
-QScrollBar:vertical { background: transparent; width: 8px; }
-QScrollBar::handle:vertical { background: #2e3542; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-"""
-
-
-def card(title: str = '') -> tuple[QFrame, QVBoxLayout]:
-    """创建一个卡片容器，返回 (卡片, 内部布局)"""
-    frame = QFrame()
-    frame.setObjectName('card')
-    lay = QVBoxLayout(frame)
-    lay.setContentsMargins(16, 14, 16, 14)
-    lay.setSpacing(10)
-    if title:
-        lab = QLabel(title)
-        lab.setObjectName('cardTitle')
-        lay.addWidget(lab)
-    return frame, lay
-
-
-def metric(label: str, value: str) -> QWidget:
-    box = QWidget()
-    lay = QVBoxLayout(box)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(2)
-    v = QLabel(value)
-    v.setObjectName('metricValue')
-    t = QLabel(label)
-    t.setObjectName('metricLabel')
-    lay.addWidget(v)
-    lay.addWidget(t)
-    box._value_label = v  # noqa: SLF001  供刷新时更新
-    return box
+# 顶部导航（顺序与下方 self.pages 一一对应）
+NAV_ITEMS = ['首页', '订单管理', '私单', '鸣潮', '设置']
 
 
 # --------------------------------------------------------------------------- #
@@ -207,7 +149,7 @@ class LoginWindow(QWidget):
                 SETTINGS['login_password'] = ''
             save_settings()
             self.lbl_status.setText('登录成功')
-            self.window().close()
+            self.close()
             open_main()
         else:
             self.lbl_status.setText(f'登录失败：{msg}')
@@ -230,12 +172,12 @@ class HomePage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(18, 18, 18, 18)
-        outer.setSpacing(14)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(12)
 
         # ---- 左栏：我的订单 + 统计 ----
         left = QVBoxLayout()
-        left.setSpacing(14)
+        left.setSpacing(12)
         c1, l1 = card('我的订单')
         row = QHBoxLayout()
         row.setSpacing(28)
@@ -272,9 +214,9 @@ class HomePage(QWidget):
         pager = QHBoxLayout()
         pager.setSpacing(4)
         pager.addStretch(1)
-        self.btn_prev = QPushButton('‹')
+        self.btn_prev = ghost('‹')
         self.btn_prev.setFixedWidth(34)
-        self.btn_next = QPushButton('›')
+        self.btn_next = ghost('›')
         self.btn_next.setFixedWidth(34)
         self.lbl_page = QLabel('1 / 1')
         self.lbl_page.setObjectName('hint')
@@ -310,7 +252,7 @@ class HomePage(QWidget):
 
         # 我的订单列表
         try:
-            orders = as_list(read_json(jdp_data.ORDER_FILE))
+            orders = as_list(read_json(ORDER_FILE))
             self._render_orders(orders[:20])
         except Exception:  # noqa: BLE001
             pass
@@ -365,24 +307,18 @@ class HomePage(QWidget):
         self._render_hall()
 
 
-class PlaceholderPage(QWidget):
-    def __init__(self, name: str) -> None:
-        super().__init__()
-        lay = QVBoxLayout(self)
-        lab = QLabel(f'{name}\n\n此页正在移植中（PySide6 版）')
-        lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lab.setObjectName('hint')
-        lay.addWidget(lab)
-
-
 # --------------------------------------------------------------------------- #
 # 主窗口
 # --------------------------------------------------------------------------- #
 class MainWindow(QMainWindow):
+    game_done = Signal(bool, str)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.resize(1280, 820)
+        self.tray: QSystemTrayIcon | None = None
+        self.game_done.connect(self._on_game_done)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -394,21 +330,24 @@ class MainWindow(QMainWindow):
         nav_bar = QWidget()
         nav_bar.setFixedHeight(56)
         nav = QHBoxLayout(nav_bar)
-        nav.setContentsMargins(18, 8, 18, 8)
+        nav.setContentsMargins(16, 8, 16, 8)
         nav.setSpacing(4)
 
         self.stack = QStackedWidget()
-        self.pages: list[QPushButton] = []
-        for idx, (key, label) in enumerate(
-                [('home', '首页'), ('orders', '订单管理'), ('private', '私单'), ('wuwa', '鸣潮')]):
+        self.nav_btns: list[QPushButton] = []
+        for idx, label in enumerate(NAV_ITEMS):
             btn = QPushButton(label)
             btn.setObjectName('nav')
             btn.setCheckable(True)
             btn.setChecked(idx == 0)
             btn.clicked.connect(lambda _=False, i=idx: self.switch(i))
             nav.addWidget(btn)
-            self.pages.append(btn)
+            self.nav_btns.append(btn)
         nav.addStretch(1)
+
+        self.btn_game = ghost('启动游戏')
+        self.btn_game.clicked.connect(self._launch_game)
+        nav.addWidget(self.btn_game)
 
         self.lbl_user = QLabel('未登录')
         self.lbl_user.setObjectName('hint')
@@ -417,19 +356,29 @@ class MainWindow(QMainWindow):
         root.addWidget(nav_bar)
         root.addWidget(self.stack, 1)
 
-        self.stack.addWidget(HomePage())
-        self.stack.addWidget(PlaceholderPage('订单管理'))
-        self.stack.addWidget(PlaceholderPage('私单'))
-        self.stack.addWidget(PlaceholderPage('鸣潮'))
+        self.pages: list[QWidget] = [HomePage(), OrdersPage(), PrivatePage(),
+                                     WuwaPage(), SettingsPage()]
+        for page in self.pages:
+            self.stack.addWidget(page)
 
+        self._refresh_user()
         HALL_POLLER.start()
         MY_ORDER_POLLER.start()
-        self._refresh_user()
+        self._init_tray()
+        if SETTINGS.get('always_on_top'):
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            self.show()
 
     def switch(self, idx: int) -> None:
-        for i, b in enumerate(self.pages):
-            b.setChecked(i == idx)
+        for i, btn in enumerate(self.nav_btns):
+            btn.setChecked(i == idx)
         self.stack.setCurrentIndex(idx)
+        refresh = getattr(self.pages[idx], 'refresh', None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001 - 刷新失败不阻断切页
+                pass
 
     def _refresh_user(self) -> None:
         try:
@@ -437,6 +386,68 @@ class MainWindow(QMainWindow):
             self.lbl_user.setText(f'{ov["name"]} · {ov["account"]}')
         except Exception:  # noqa: BLE001
             self.lbl_user.setText('未登录')
+
+    # ---- 启动游戏 ----
+    def _launch_game(self) -> None:
+        self.btn_game.setEnabled(False)
+        toast(self, '正在启动鸣潮…')
+
+        def worker() -> None:
+            try:
+                ok, msg = jdp_game.launch_game()
+            except Exception as exc:  # noqa: BLE001
+                ok, msg = False, f'启动失败：{exc}'
+            self.game_done.emit(bool(ok), str(msg or ''))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_game_done(self, ok: bool, msg: str) -> None:
+        self.btn_game.setEnabled(True)
+        toast(self, msg or ('已启动' if ok else '启动失败'), ok=ok)
+
+    # ---- 托盘 ----
+    def _init_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        icon = QIcon(str(ICON_FILE)) if ICON_FILE.exists() else self.windowIcon()
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip(APP_NAME)
+        menu = QMenu()
+        act_show = menu.addAction('显示主窗口')
+        act_show.triggered.connect(self._show_from_tray)
+        menu.addSeparator()
+        act_exit = menu.addAction('退出程序')
+        act_exit.triggered.connect(self._quit)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_click)
+        self.tray.show()
+
+    def _on_tray_click(self, reason) -> None:  # noqa: ANN001 - Qt 枚举
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._show_from_tray()
+
+    def _show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit(self) -> None:
+        jdp_common.SHUTTING_DOWN = True
+        if self.tray is not None:
+            self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001 - Qt 事件
+        # 有托盘时关闭按钮 = 最小化到托盘；退出请用托盘右键菜单
+        if self.tray is not None:
+            event.ignore()
+            self.hide()
+            self.tray.showMessage(APP_NAME, '已最小化到托盘，右键图标可退出',
+                                  QSystemTrayIcon.MessageIcon.Information, 1500)
+            return
+        self._quit()
+        super().closeEvent(event)
 
 
 # --------------------------------------------------------------------------- #
@@ -454,6 +465,7 @@ def open_main() -> None:
 def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setQuitOnLastWindowClosed(False)  # 关窗进托盘，不退出进程
     app.setStyleSheet(QSS)
     if ICON_FILE.exists():
         app.setWindowIcon(QIcon(str(ICON_FILE)))

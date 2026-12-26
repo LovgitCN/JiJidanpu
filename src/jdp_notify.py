@@ -6,8 +6,6 @@ import re
 import sys
 import threading
 
-from nicegui import ui
-
 from jdp_common import ICON_FILE, IOG_FILE, NATIVE, SETTINGS, as_list, money, read_json, short
 # --------------------------------------------------------------------------- #
 # Windows 系统通知（toast）
@@ -84,7 +82,12 @@ def _fast_notify(*args, **kwargs):
 
     窗口最小化/隐藏到托盘期间页面看不见浮动提示，此时补发一条
     Windows 系统通知，恢复后也能知道错过了什么。
+
+    nicegui 延迟导入：PySide6 版界面不装/不加载 NiceGUI，但同样要用本模块的
+    系统通知与线程异常处理，所以模块顶层不能依赖 nicegui。
     """
+    from nicegui import ui  # noqa: PLC0415 - 延迟导入，Qt 版不加载 NiceGUI
+
     if kwargs.get('type') != 'negative' and 'timeout' not in kwargs:
         kwargs['timeout'] = 2500
     ui.notify(*args, **kwargs)
