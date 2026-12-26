@@ -1,8 +1,8 @@
 """集鸡蛋铺接单助手 · 订单管理页（PySide6）。
 
-布局：上排「我的订单 / 抢单大厅 / 订单图片」三栏并排，下排「本地历史订单 /
-订单收入」两个页签。数据全部来自 jdp_* 内核写的本地 JSON，页面每 3 秒对比
-内容签名，只有内容真的变了才重建列表，避免打断点击与滚动。
+布局：上排「我的订单表格 + 订单图片面板」，下排页签「抢单大厅 / 本地历史订单 /
+订单收入」。数据全部来自 jdp_* 内核写的本地 JSON，每 3 秒对比内容签名，只有
+内容真的变了才重建表格，避免打断选中与滚动。
 """
 
 from __future__ import annotations
@@ -16,8 +16,6 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -25,7 +23,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTabWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -46,16 +43,13 @@ from jdp_data import INCOME_SPEC, attach_income_settle, build_rows
 from jdp_pollers import HALL_POLLER
 from jdp_site import rec_order_internal
 from pyside_ui import (
-    ClickCard,
     ImagePanel,
     Pager,
-    VList,
     card,
+    data_table,
     ghost,
-    head,
     open_path,
     page_head,
-    pill,
     toast,
 )
 
@@ -69,11 +63,7 @@ _TIME_FIELDS = {
 
 
 def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
-    """把记录的时间字段解析成可比较的 datetime，取最新的一个。
-
-    接口时间形如「11-01 19:49」不带年份：先按当年解析，解析出未来日期
-    则回退一年（跨年老单）。解析失败返回 datetime.min（沉底）。
-    """
+    """把记录的时间字段解析成可比较的 datetime，取最新的一个。"""
     now = datetime.now()
     best = datetime.min
     for field in fields:
@@ -93,120 +83,136 @@ def _time_key(item: dict[str, Any], fields: tuple[str, ...]) -> datetime:
     return best
 
 
+def _clip(text: Any, limit: int = 40) -> str:
+    """表格单行文本：超长截断（完整内容放 tooltip）"""
+    value = str(text or '').strip() or '-'
+    return value if len(value) <= limit else f'{value[:limit]}…'
+
+
 class OrdersPage(QWidget):
-    """订单管理页：我的订单 / 抢单大厅 / 图片 / 历史订单 / 订单收入"""
+    """订单管理页：我的订单 / 订单图片 / 抢单大厅 / 本地历史 / 订单收入"""
 
     def __init__(self) -> None:
         super().__init__()
         self.keyword = ''
         self.hall_kw = ''
-        self._income_sig: str | None = None
+        self._sig: dict[str, str] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
 
-        page_head(outer, '订单管理', '我的订单 / 抢单大厅 / 本地历史 / 订单收入')
-
-        # ---------------- 工具条 ----------------
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
+        # 页头右侧：全局搜索 + 立即刷新
+        head_box = QWidget()
+        head_box.setStyleSheet('background: transparent;')
+        hb = QHBoxLayout(head_box)
+        hb.setContentsMargins(0, 0, 0, 0)
+        hb.setSpacing(8)
         self.edit_kw = QLineEdit()
-        self.edit_kw.setPlaceholderText('搜索我的订单 / 订单收入')
-        self.edit_kw.setFixedWidth(260)
+        self.edit_kw.setPlaceholderText('搜索订单 / 历史 / 收入')
+        self.edit_kw.setFixedWidth(220)
         self.edit_kw.textChanged.connect(self._on_kw)
-        self.edit_hall_kw = QLineEdit()
-        self.edit_hall_kw.setPlaceholderText('大厅搜索')
-        self.edit_hall_kw.setFixedWidth(200)
-        self.edit_hall_kw.textChanged.connect(self._on_hall_kw)
-        self.lbl_tip = QLabel('数据每 3 秒自动刷新')
-        self.lbl_tip.setObjectName('hint')
-        bar.addWidget(self.edit_kw)
-        bar.addWidget(self.edit_hall_kw)
-        bar.addStretch(1)
-        bar.addWidget(self.lbl_tip)
+        hb.addWidget(self.edit_kw)
         btn_refresh = ghost('立即刷新')
         btn_refresh.clicked.connect(self.refresh)
-        bar.addWidget(btn_refresh)
-        outer.addLayout(bar)
+        hb.addWidget(btn_refresh)
+        page_head(outer, '订单管理', '我的订单 / 抢单大厅 / 本地历史 / 订单收入',
+                  action=head_box)
 
-        # ---------------- 上排三栏 ----------------
+        # ---------------- 上排：订单页签 + 订单图片 ----------------
         top = QSplitter(Qt.Orientation.Horizontal)
         top.setChildrenCollapsible(False)
-        top.setHandleWidth(12)
+        top.setHandleWidth(14)
+
+        c1, l1 = card()
+        self.tabs_orders = QTabWidget()
+        l1.addWidget(self.tabs_orders, 1)
 
         # 我的订单
-        c1, l1 = card()
-        self.orders_hint = head(l1, '我的订单', '共 0 条')
-        self.orders_list = VList()
-        l1.addWidget(self.orders_list, 1)
-        self.orders_pager = Pager(5)
-        self.orders_pager.changed.connect(self._on_orders_page)
-        l1.addWidget(self.orders_pager)
-        top.addWidget(c1)
+        orders_tab = QWidget()
+        ol = QVBoxLayout(orders_tab)
+        ol.setContentsMargins(0, 10, 0, 0)
+        ol.setSpacing(8)
+        self.orders_table = data_table(
+            ['订单号', '订单内容', '状态', '金额', '接单时间'],
+            [120, None, 70, 80, 110])
+        self.orders_table.cellClicked.connect(self._on_order_cell)
+        ol.addWidget(self.orders_table, 1)
+        self.orders_pager = Pager(6)
+        self.orders_pager.changed.connect(self._page_changed)
+        ol.addWidget(self.orders_pager)
+        self.tabs_orders.addTab(orders_tab, '我的订单')
 
         # 抢单大厅
-        c2, l2 = card()
-        self.hall_hint = head(l2, '抢单大厅', '共 0 条')
-        self.hall_list = VList()
-        l2.addWidget(self.hall_list, 1)
-        self.hall_pager = Pager(5)
-        self.hall_pager.changed.connect(self._on_hall_page)
-        l2.addWidget(self.hall_pager)
-        top.addWidget(c2)
+        hall_tab = QWidget()
+        hl = QVBoxLayout(hall_tab)
+        hl.setContentsMargins(0, 10, 0, 0)
+        hl.setSpacing(10)
+        hrow = QHBoxLayout()
+        hrow.setSpacing(10)
+        self.edit_hall_kw = QLineEdit()
+        self.edit_hall_kw.setPlaceholderText('搜索大厅项目 / 游戏 / 单号')
+        self.edit_hall_kw.setFixedWidth(240)
+        self.edit_hall_kw.textChanged.connect(self._on_hall_kw)
+        hrow.addWidget(self.edit_hall_kw)
+        hrow.addStretch(1)
+        hl.addLayout(hrow)
+        self.hall_table = data_table(
+            ['订单号', '游戏', '项目内容', '金额', '操作'],
+            [120, 70, None, 80, 92])
+        hl.addWidget(self.hall_table, 1)
+        self.hall_pager = Pager(6)
+        self.hall_pager.changed.connect(self._page_changed)
+        hl.addWidget(self.hall_pager)
+        self.tabs_orders.addTab(hall_tab, '抢单大厅')
+        top.addWidget(c1)
 
-        # 订单图片
-        c3, l3 = card()
+        c2, l2 = card()
         self.img_panel = ImagePanel()
-        l3.addWidget(self.img_panel, 1)
-        top.addWidget(c3)
-        top.setSizes([420, 420, 500])
+        l2.addWidget(self.img_panel, 1)
+        top.addWidget(c2)
+        top.setSizes([800, 340])
         outer.addWidget(top, 5)
 
-        # ---------------- 下排页签 ----------------
-        c4, l4 = card()
+        # ---------------- 下排：本地历史 + 订单收入 ----------------
+        c3, l3 = card()
         self.tabs = QTabWidget()
-        l4.addWidget(self.tabs, 1)
+        l3.addWidget(self.tabs, 1)
 
+        # 本地历史订单
         hist_tab = QWidget()
-        hl = QVBoxLayout(hist_tab)
-        hl.setContentsMargins(8, 8, 8, 8)
-        hl.setSpacing(8)
-        hrow = QHBoxLayout()
-        self.hist_hint = QLabel('共 0 条')
-        self.hist_hint.setObjectName('hint')
-        hrow.addWidget(self.hist_hint)
-        hrow.addStretch(1)
+        tl = QVBoxLayout(hist_tab)
+        tl.setContentsMargins(0, 10, 0, 0)
+        tl.setSpacing(10)
+        trow = QHBoxLayout()
+        trow.addStretch(1)
         btn_clean = ghost('清理已清算')
         btn_clean.clicked.connect(self._confirm_batch_delete)
-        hrow.addWidget(btn_clean)
-        hl.addLayout(hrow)
-        self.hist_list = VList()
-        hl.addWidget(self.hist_list, 1)
+        trow.addWidget(btn_clean)
+        tl.addLayout(trow)
+        self.hist_table = data_table(
+            ['订单号', '订单内容', '清算', '金额', '操作'],
+            [130, None, 70, 80, 150])
+        self.hist_table.cellClicked.connect(self._on_hist_cell)
+        tl.addWidget(self.hist_table, 1)
         self.hist_pager = Pager(4)
-        self.hist_pager.changed.connect(self._on_hist_page)
-        hl.addWidget(self.hist_pager)
+        self.hist_pager.changed.connect(self._page_changed)
+        tl.addWidget(self.hist_pager)
         self.tabs.addTab(hist_tab, '本地历史订单')
 
+        # 订单收入
         income_tab = QWidget()
         il = QVBoxLayout(income_tab)
-        il.setContentsMargins(8, 8, 8, 8)
-        self.income_hint = QLabel('共 0 条记录')
-        self.income_hint.setObjectName('hint')
-        il.addWidget(self.income_hint)
-        self.income_table = QTableWidget()
-        self.income_table.setColumnCount(len(INCOME_SPEC))
-        self.income_table.setHorizontalHeaderLabels([label for _f, label in INCOME_SPEC])
-        self.income_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.income_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows)
-        self.income_table.verticalHeader().setVisible(False)
-        self.income_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch)
+        il.setContentsMargins(0, 10, 0, 0)
+        il.setSpacing(8)
+        self.income_table = data_table(
+            [label for _f, label in INCOME_SPEC],
+            [150, None, 90, 80, 80, 120])
         il.addWidget(self.income_table, 1)
         self.tabs.addTab(income_tab, '订单收入')
-        c4.setMaximumHeight(300)
-        outer.addWidget(c4, 3)
+
+        c3.setMaximumHeight(320)
+        outer.addWidget(c3, 4)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -218,28 +224,18 @@ class OrdersPage(QWidget):
     # ------------------------------------------------------------------ #
     def _on_kw(self, text: str) -> None:
         self.keyword = str(text or '')
-        self.orders_list.reset()
-        self.hist_list.reset()
-        self._income_sig = None
+        self._sig.clear()
         self.orders_pager.reset()
         self.refresh()
 
     def _on_hall_kw(self, text: str) -> None:
         self.hall_kw = str(text or '')
-        self.hall_list.reset()
+        self._sig.pop('hall', None)
         self.hall_pager.reset()
         self.refresh()
 
-    def _on_orders_page(self, _page: int) -> None:
-        self.orders_list.reset()
-        self.refresh()
-
-    def _on_hall_page(self, _page: int) -> None:
-        self.hall_list.reset()
-        self.refresh()
-
-    def _on_hist_page(self, _page: int) -> None:
-        self.hist_list.reset()
+    def _page_changed(self, _page: int) -> None:
+        self._sig.clear()
         self.refresh()
 
     # ------------------------------------------------------------------ #
@@ -264,116 +260,95 @@ class OrdersPage(QWidget):
             items.sort(key=lambda item: _time_key(item, fields), reverse=True)
         return items
 
-    # ---- 我的订单 ----
+    # ------------------------------------------------------------------ #
+    # 我的订单
+    # ------------------------------------------------------------------ #
     def _refresh_orders(self) -> None:
         items = self._filtered(ORDER_FILE, _TIME_FIELDS['orders'])
         rows = [{
             'oid': str(o.get('orderId') or ''),
             'view': str(o.get('orderIdView') or '') or str(o.get('orderId') or ''),
             'proj': str(o.get('project') or ''),
+            'sta': str(o.get('orderSta') or ''),
             'fee': money(o.get('recFee')),
+            'time': str(o.get('recOrderTime') or ''),
         } for o in items]
-        self.orders_hint.setText(f'共 {len(rows)} 条')
+        self.tabs_orders.setTabText(0, f'我的订单 ({len(rows)})')
         self.orders_pager.set_total(len(rows))
         per = self.orders_pager.per
         start = (self.orders_pager.page - 1) * per
         page_rows = rows[start:start + per]
+
         sig = json.dumps(page_rows, ensure_ascii=False)
-        self.orders_list.render(sig, page_rows, self._build_order_item,
-                                empty='暂无订单数据')
+        if sig == self._sig.get('orders'):
+            return
+        self._sig['orders'] = sig
 
-    def _build_order_item(self, r: dict) -> QWidget:
-        box = ClickCard()
-        lay = QVBoxLayout(box)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(4)
-        title = QLabel(r['proj'] or '-')
-        title.setObjectName('itemTitle')
-        title.setWordWrap(True)
-        lay.addWidget(title)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        oid = QLabel(short(r['view'], 20))
-        oid.setObjectName('mono')
-        row.addWidget(oid)
-        row.addStretch(1)
-        row.addWidget(pill(r['fee']))
-        lay.addLayout(row)
-        oid_tip = f'单号 {r["view"]}'
-        box.setToolTip(f'{oid_tip}\n点击查看订单图片')
-        if r['oid']:
-            box.clicked.connect(lambda oid=r['oid']: self.img_panel.set_order(oid))
-        return box
+        table = self.orders_table
+        table.setRowCount(len(page_rows))
+        for r, row in enumerate(page_rows):
+            self._cell(table, r, 0, row['view'], row['view'])
+            self._cell(table, r, 1, _clip(row['proj']), row['proj'])
+            self._cell(table, r, 2, row['sta'] or '-')
+            self._cell(table, r, 3, row['fee'])
+            self._cell(table, r, 4, row['time'] or '-')
 
-    # ---- 抢单大厅 ----
+    def _on_order_cell(self, row: int, _col: int) -> None:
+        oid = self.orders_table.item(row, 0)
+        if oid is None:
+            return
+        self._open_images(oid.data(Qt.ItemDataRole.UserRole) or oid.text())
+
+    # ------------------------------------------------------------------ #
+    # 抢单大厅
+    # ------------------------------------------------------------------ #
     def _refresh_hall(self) -> None:
         items = self._filtered(IOG_FILE, (), kw=self.hall_kw)
         rows = [{
             'oid': str(i.get('orderId') or ''),
             'view': (str(i.get('orderIdView') or '') or str(i.get('jionOrder') or '')
                      or str(i.get('orderId') or '')),
+            'game': str(i.get('gameName') or '-'),
             'proj': str(i.get('project') or ''),
-            'game': str(i.get('gameName') or ''),
             'fee': money(i.get('recFee')),
         } for i in items]
-        self.hall_hint.setText(f'共 {len(rows)} 条')
+        self.tabs_orders.setTabText(1, f'抢单大厅 ({len(rows)})')
         self.hall_pager.set_total(len(rows))
         per = self.hall_pager.per
         start = (self.hall_pager.page - 1) * per
         page_rows = rows[start:start + per]
+
         sig = json.dumps(page_rows, ensure_ascii=False)
-        self.hall_list.render(sig, page_rows, self._build_hall_item,
-                              empty='大厅暂时没有数据')
+        if sig == self._sig.get('hall'):
+            return
+        self._sig['hall'] = sig
 
-    def _build_hall_item(self, r: dict) -> QWidget:
-        box = ClickCard()
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
-
-        body = QWidget()
-        body.setStyleSheet('background: transparent;')
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(4)
-        title = QLabel(r['proj'] or '-')
-        title.setObjectName('itemTitle')
-        title.setWordWrap(True)
-        bl.addWidget(title)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        oid = QLabel(short(r['view'], 18))
-        oid.setObjectName('mono')
-        row.addWidget(oid)
-        row.addStretch(1)
-        row.addWidget(pill(r['fee']))
-        bl.addLayout(row)
-        lay.addWidget(body, 1)
-
-        btn = QPushButton('抢单')
-        btn.setObjectName('primary')
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setFixedWidth(64)
-        btn.clicked.connect(
-            lambda _=False, oid=r['oid']: confirm_grab(self, oid, self._on_grab_done))
-        lay.addWidget(btn)
-
-        box.setToolTip(f'{r["game"]}\n点击查看订单图片')
-        if r['oid']:
-            box.clicked.connect(lambda oid=r['oid']: self.img_panel.set_order(oid))
-        return box
+        table = self.hall_table
+        table.setRowCount(len(page_rows))
+        for r, row in enumerate(page_rows):
+            self._cell(table, r, 0, row['view'], row['view'])
+            self._cell(table, r, 1, row['game'])
+            self._cell(table, r, 2, _clip(row['proj'], 60), row['proj'])
+            self._cell(table, r, 3, row['fee'])
+            btn = QPushButton('抢单')
+            btn.setObjectName('primary')
+            btn.setFixedSize(62, 26)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _=False, oid=row['oid']:
+                confirm_grab(self, oid, self._on_grab_done))
+            table.setCellWidget(r, 4, btn)
 
     def _on_grab_done(self, ok: bool, msg: str) -> None:
         toast(self, msg or ('抢单成功' if ok else '抢单失败'), ok=ok)
         if ok:
-            # 抢到的订单会从大厅消失 → 立即强刷大厅缓存并重建列表
             threading.Thread(target=HALL_POLLER.force_poll, daemon=True).start()
-            self.hall_list.reset()
-            self.orders_list.reset()
-            self.hist_list.reset()
+            self._sig.clear()
             self.refresh()
 
-    # ---- 本地历史订单 ----
+    # ------------------------------------------------------------------ #
+    # 本地历史订单
+    # ------------------------------------------------------------------ #
     def _hist_rows(self) -> list[dict]:
         """本地历史订单：以本地图片目录为准（目录名=显示单号），
         再与本地记录校验结算状态（收入记录 settingSta）。"""
@@ -425,55 +400,50 @@ class OrdersPage(QWidget):
 
     def _refresh_hist(self) -> None:
         rows = self._hist_rows()
-        self.hist_hint.setText(f'共 {len(rows)} 条')
+        self.tabs.setTabText(0, f'本地历史订单 ({len(rows)})')
         self.hist_pager.set_total(len(rows))
         per = self.hist_pager.per
         start = (self.hist_pager.page - 1) * per
         page_rows = rows[start:start + per]
+
         sig = json.dumps(page_rows, ensure_ascii=False)
-        self.hist_list.render(sig, page_rows, self._build_hist_item,
-                              empty='本地还没有订单图片目录')
+        if sig == self._sig.get('hist'):
+            return
+        self._sig['hist'] = sig
 
-    def _build_hist_item(self, r: dict) -> QWidget:
-        kind = {'已清算': 'ok', '未清算': 'warn'}.get(r['settle'], 'info')
-        box = ClickCard()
-        box.setProperty('settle', kind)
-        lay = QHBoxLayout(box)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
+        table = self.hist_table
+        table.setRowCount(len(page_rows))
+        for r, row in enumerate(page_rows):
+            self._cell(table, r, 0, row['vid'], row['vid'])
+            self._cell(table, r, 1, _clip(row['proj']), row['proj'])
+            self._cell(table, r, 2, row['settle'])
+            self._cell(table, r, 3, row['fee'])
+            ops = QWidget()
+            ops.setStyleSheet('background: transparent;')
+            opl = QHBoxLayout(ops)
+            opl.setContentsMargins(0, 0, 0, 0)
+            opl.setSpacing(2)
+            btn_open = ghost('打开')
+            btn_open.clicked.connect(
+                lambda _=False, v=row['vid']: self._open_hist_dir(v))
+            btn_del = ghost('删除')
+            btn_del.setObjectName('danger')
+            btn_del.clicked.connect(
+                lambda _=False, v=row['vid'], p=row['proj']:
+                self._confirm_delete_hist(v, p))
+            opl.addWidget(btn_open)
+            opl.addWidget(btn_del)
+            opl.addStretch(1)
+            table.setCellWidget(r, 4, ops)
 
-        body = QWidget()
-        body.setStyleSheet('background: transparent;')
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(4)
-        title = QLabel(r['proj'] or '-')
-        title.setObjectName('itemTitle')
-        title.setWordWrap(True)
-        bl.addWidget(title)
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        vid = QLabel(short(r['vid'], 20))
-        vid.setObjectName('mono')
-        row.addWidget(vid)
-        row.addWidget(pill(r['settle'], kind))
-        row.addStretch(1)
-        row.addWidget(pill(r['fee']))
-        bl.addLayout(row)
-        lay.addWidget(body, 1)
+    def _on_hist_cell(self, row: int, _col: int) -> None:
+        item = self.hist_table.item(row, 0)
+        if item is not None:
+            self._open_images(item.text())
 
-        btn_open = ghost('打开')
-        btn_open.clicked.connect(lambda _=False, v=r['vid']: self._open_hist_dir(v))
-        btn_del = ghost('删除')
-        btn_del.setObjectName('danger')
-        btn_del.clicked.connect(
-            lambda _=False, v=r['vid'], p=r['proj']: self._confirm_delete_hist(v, p))
-        lay.addWidget(btn_open)
-        lay.addWidget(btn_del)
-
-        box.clicked.connect(lambda v=r['vid']: self.img_panel.set_order(v))
-        box.setToolTip('点击查看订单图片')
-        return box
+    def _open_images(self, order_id: str) -> None:
+        if order_id:
+            self.img_panel.set_order(order_id)
 
     def _open_hist_dir(self, vid: str) -> None:
         folder = IMG_DIR / vid
@@ -500,8 +470,7 @@ class OrdersPage(QWidget):
             str(item.get('orderId') or '') != real
             and str(item.get('orderIdView') or '') != vid))
         toast(self, '已删除本地订单')
-        self.hist_list.reset()
-        self._income_sig = None
+        self._sig.clear()
         self.refresh()
 
     def _confirm_batch_delete(self) -> None:
@@ -538,8 +507,7 @@ class OrdersPage(QWidget):
         removed = self._drop_income_records(
             lambda item: str(item.get('orderId') or '') not in settled_ids)
         toast(self, f'已清理 {len(target_dirs)} 个本地目录、{removed} 条收入记录')
-        self.hist_list.reset()
-        self._income_sig = None
+        self._sig.clear()
         self.refresh()
 
     def _drop_income_records(self, keep_fn) -> int:  # noqa: ANN001 - 谓词
@@ -557,22 +525,37 @@ class OrdersPage(QWidget):
             return 0
         return len(items) - len(kept)
 
-    # ---- 订单收入 ----
+    # ------------------------------------------------------------------ #
+    # 订单收入
+    # ------------------------------------------------------------------ #
     def _refresh_income(self) -> None:
         items = self._filtered(ORDER_EMP_FILE, _TIME_FIELDS['income'])
         attach_income_settle(items)
         _columns, rows = build_rows(items, INCOME_SPEC, full_fields={'dlProject'})
-        self.income_hint.setText(f'共 {len(rows)} 条记录')
+        self.tabs.setTabText(1, f'订单收入 ({len(rows)})')
         sig = json.dumps(rows, ensure_ascii=False, default=str)
-        if sig == self._income_sig:
+        if sig == self._sig.get('income'):
             return
-        self._income_sig = sig
-        self.income_table.setRowCount(len(rows))
+        self._sig['income'] = sig
+
+        table = self.income_table
+        table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, (field, _label) in enumerate(INCOME_SPEC):
-                cell = QTableWidgetItem(str(row.get(field) or ''))
-                cell.setToolTip(str(row.get(field) or ''))
-                self.income_table.setItem(r, c, cell)
+                self._cell(table, r, c, row.get(field),
+                           tip=str(row.get(field) or ''))
+
+    # ------------------------------------------------------------------ #
+    # 单元格辅助
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _cell(table, row: int, col: int, text: Any,
+              tip: str | None = None, oid: str | None = None) -> None:
+        item = QTableWidgetItem(str(text if text not in (None, '') else '-'))
+        item.setToolTip(tip or str(text or ''))
+        if oid:
+            item.setData(Qt.ItemDataRole.UserRole, oid)
+        table.setItem(row, col, item)
 
 
 # --------------------------------------------------------------------------- #

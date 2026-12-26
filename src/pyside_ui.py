@@ -164,13 +164,16 @@ QTabBar::tab:selected {
 }
 QTableWidget {
     background: #141821; border: 1px solid #232b39; border-radius: 10px;
-    gridline-color: #1e2532; selection-background-color: #1b2740;
+    gridline-color: transparent; selection-background-color: #1b2740;
+    alternate-background-color: #12161e;
 }
-QTableWidget::item { padding: 6px 8px; }
+QTableWidget::item { padding: 6px 10px; border: none; }
+QTableWidget::item:selected { background: #1b2740; color: #f2f6ff; }
 QHeaderView::section {
     background: #11151d; color: #8b95a8; border: none;
-    border-bottom: 1px solid #232b39; padding: 8px;
+    border-bottom: 1px solid #232b39; padding: 8px 10px; font-size: 12px;
 }
+QTableCornerButton::section { background: #11151d; border: none; }
 QProgressBar {
     background: #10141b; border: none; border-radius: 4px; height: 8px;
 }
@@ -245,6 +248,35 @@ def divider() -> QFrame:
     line.setObjectName('divider')
     line.setFixedHeight(1)
     return line
+
+
+def data_table(headers: list[str], widths: list[int | None] | None = None) -> Any:
+    """统一风格的数据表格：无网格线、隔行底色、行高 38、可指定固定列宽"""
+    from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget  # noqa: PLC0415
+
+    table = QTableWidget(0, len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    table.setShowGrid(False)
+    table.setAlternatingRowColors(True)
+    table.setWordWrap(False)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(38)
+    head_view = table.horizontalHeader()
+    head_view.setHighlightSections(False)
+    head_view.setFixedHeight(34)
+    widths = widths or []
+    for col in range(len(headers)):
+        width = widths[col] if col < len(widths) else None
+        if width:
+            head_view.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            table.setColumnWidth(col, width)
+        else:
+            head_view.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+    return table
 
 
 def metric_card(label: str, value: str) -> QWidget:
